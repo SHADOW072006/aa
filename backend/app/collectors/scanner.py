@@ -500,7 +500,11 @@ async def _scan_one_channel(
                 })
 
             # Collect evidence for messages above threshold (Requirements: 3.1)
-            if r.score >= 0.3:
+            # Evidence policy: deep scans capture EVERY classified message —
+            # links, phones and contact infrastructure in low-score posts are
+            # exactly what investigators need. Discovery scans stay light
+            # (score >= 0.3) to keep breadth-first runs fast.
+            if deep or r.score >= 0.3:
                 message_id = getattr(msg, "id", None)
                 pending_evidence.append({
                     "telegram_message_id": message_id,
@@ -573,11 +577,11 @@ async def _scan_one_channel(
 
     top_identifiers = [
         {"type": t, "value": v}
-        for (t, v), _ in identifier_counter.most_common(15)
+        for (t, v), _ in identifier_counter.most_common(40)
     ]
-    # Keep top 12 sample messages by score
+    # Keep top 40 sample messages by score
     sample_msgs.sort(key=lambda x: x["score"], reverse=True)
-    sample_msgs = sample_msgs[:12]
+    sample_msgs = sample_msgs[:40]
 
     connected_nodes_dict = {
         "channels": sorted(list(connected_channels))[:20],
