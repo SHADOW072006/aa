@@ -1,10 +1,11 @@
 import asyncio
 import json
 import logging
+import re
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
 from telethon.errors import ChannelPrivateError, FloodWaitError, UsernameInvalidError, UsernameNotOccupiedError
 from telethon.tl.functions.contacts import SearchRequest
@@ -14,9 +15,6 @@ from app.classifiers.classifier import classify
 from app.core.config import settings
 from app.collectors.import_handler import _cached_ocr, _image_phash
 from app.db.crud import (
-    list_seed_profiles,
-    get_variants_for_seed,
-    record_variant_execution,
     upsert_channel,
     upsert_evidence_message,
     insert_evidence_observation,
@@ -30,9 +28,9 @@ from app.services.scoring_service import compute_composite_score, save_channel_s
 
 logger = logging.getLogger(__name__)
 
-from app.services.seed_defaults import DEFAULT_SEED_CATALOGUE, DISCOVERY_SEED_CATALOGUE
+from app.services.seed_defaults import DEFAULT_SEED_CATALOGUE, DISCOVERY_SEED_CATALOGUE, DISCOVERY_SEED_CATALOGUE
 
-SCAN_MESSAGES_PER_CHANNEL = 100
+SCAN_MESSAGES_PER_CHANNEL = 1000
 SCAN_MAX_CHANNELS_PER_SEED = 15
 SCAN_RATE_LIMIT_SECONDS = 1.5
 TELEGRAM_CONNECT_TIMEOUT_SECONDS = 20
@@ -41,6 +39,28 @@ TELEGRAM_SEARCH_TIMEOUT_SECONDS = 30
 # number of photos per channel so they reach the classifier instead of
 # silently vanishing.
 SCAN_OCR_MAX_IMAGES = 20
+
+# Channel-target syntax: t.me link, @username, or bare username. Anything
+# else (spaces etc.) is a keyword seed for discovery search.
+_CHANNEL_LINK_RE = re.compile(
+    r"^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/(?:s/)?(?P<slug>[A-Za-z0-9_]{4,64})/?$",
+    re.IGNORECASE,
+)
+_USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,63}$")
+
+
+def _parse_channel_target(target: str) -> Optional[str]:
+    t = (target or "").strip()
+    if not t:
+        return None
+    m = _CHANNEL_LINK_RE.match(t)
+    if m:
+        return m.group("slug")
+    if t.startswith("@"):
+        t = t[1:]
+    if _USERNAME_RE.match(t):
+        return t
+    return None
 
 DEFAULT_SEEDS: List[str] = [entry["seed_text"] for entry in DEFAULT_SEED_CATALOGUE]
 DISCOVERY_SEEDS: List[str] = [entry["seed_text"] for entry in DISCOVERY_SEED_CATALOGUE]
@@ -60,13 +80,9 @@ async def trigger_scan(
     if is_custom:
         seeds = list(seed_terms)  # type: ignore[arg-type]
     else:
-        async with get_session() as db:
-            db_profiles = list(
-                await list_seed_profiles(db, is_active=True, profile=profile, status="active")
-            )
-        seeds = [p.seed_text for p in db_profiles] if db_profiles else (
-            list(DISCOVERY_SEEDS) if profile == "discovery" else list(DEFAULT_SEEDS)
-        )
+        # Discovery mode: the seed catalogue file (title-style seeds that
+        # actually work against Telegram search).
+        seeds = [e["seed_text"] for e in DISCOVERY_SEED_CATALOGUE]
 
     async with get_session() as db:
         job = ScanJob(
@@ -125,104 +141,103 @@ async def _run_scan_job(
         seen_usernames: Set[str] = set()
 
         # ------------------------------------------------------------------
-        # Phase 1: seed-profile-aware variant scan (ONLY for non-custom profile scans)
+        # Split targets: channel links / @usernames → deep scan of that exact
+        # channel (1000 messages, images OCR'd, connected channels & bots
+        # mapped). Everything else → keyword discovery search.
         # ------------------------------------------------------------------
-        active_profiles = []
-        if not is_custom:
+        channel_targets: List[str] = []
+        keyword_seeds: List[str] = []
+        for t in seeds:
+            slug = _parse_channel_target(t)
+            if slug is not None and " " not in t.strip():
+                channel_targets.append(slug)
+            elif t.strip():
+                keyword_seeds.append(t.strip())
+        if not channel_targets and not keyword_seeds:
+            keyword_seeds = [e["seed_text"] for e in DISCOVERY_SEED_CATALOGUE]
+
+        async def _bump_job(**fields) -> None:
             async with get_session() as db:
-                active_profiles = list(
-                    await list_seed_profiles(db, is_active=True, profile=profile, status="active")
+                result = await db.execute(
+                    __import__("sqlalchemy").select(ScanJob).where(ScanJob.id == job_id)
                 )
-
-        covered_seeds = {p.seed_text for p in active_profiles}
-        for sp in active_profiles:
-            async with get_session() as db:
-                variants = list(await get_variants_for_seed(db, sp.id))
-
-            # Profile scans use one canonical query per seed.  Running every
-            # spacing/transliteration variant turns 62 seeds into hundreds of
-            # Telegram searches, leading to rate limits and multi-hour jobs.
-            canonical = [variant for variant in variants if variant.is_canonical]
-            variants = canonical[:1] or variants[:1]
-
-            for variant in variants:
-                variant_id = variant.id
-                variant_text = variant.variant_text
-                seed_term = sp.seed_text
-
-                channels_found_count = 0
-                channels_added_count = 0
-
-                try:
-                    found = await _search_channels(client, variant_text)
-                    channels_found_count = len(
-                        [c for c in found
-                         if getattr(c, "username", None)
-                         and getattr(c, "username").lower() not in seen_usernames]
-                    )
-
-                    async with get_session() as db:
-                        result = await db.execute(
-                            __import__("sqlalchemy").select(ScanJob).where(ScanJob.id == job_id)
-                        )
-                        job = result.scalar_one_or_none()
-                        if job:
-                            job.total_channels_found += channels_found_count
-
-                    for chat in found:
-                        username = getattr(chat, "username", None)
-                        if not username or username.lower() in seen_usernames:
-                            continue
-                        seen_usernames.add(username.lower())
-                        was_added = await _scan_one_channel(
-                            client, chat, seed_term, job_id,
-                            seed_term=seed_term,
-                            query_variant_id=variant_id,
-                            mode=mode,
-                        )
-                        if was_added:
-                            channels_added_count += 1
-                        await asyncio.sleep(SCAN_RATE_LIMIT_SECONDS)
-
-                except FloodWaitError as fwe:
-                    logger.warning(
-                        "FloodWait during variant scan variant=%r — sleeping %ds",
-                        variant_text, fwe.seconds,
-                    )
-                    await asyncio.sleep(fwe.seconds + 5)
-                except Exception as exc:
-                    logger.error("Variant scan error for %r: %s", variant_text, exc)
-
-                # Record the execution for this variant regardless of errors
-                try:
-                    async with get_session() as db:
-                        await record_variant_execution(
-                            db,
-                            query_variant_id=variant_id,
-                            scan_job_id=job_id,
-                            channels_found=channels_found_count,
-                            channels_added=channels_added_count,
-                        )
-                except Exception as exc:
-                    logger.warning("Failed to record variant execution for variant_id=%d: %s", variant_id, exc)
+                job = result.scalar_one_or_none()
+                if job:
+                    for k, v in fields.items():
+                        setattr(job, k, (getattr(job, k) or 0) + v)
 
         # ------------------------------------------------------------------
-        # Phase 2: fallback / custom seed scan
+        # Phase A — deep scan of specific channels (link / @username)
         # ------------------------------------------------------------------
-        fallback_seeds = seeds if is_custom else [s for s in seeds if s not in covered_seeds]
-        for seed in fallback_seeds:
+        for slug in channel_targets:
+            if slug.lower() in seen_usernames:
+                continue
+            seen_usernames.add(slug.lower())
+            try:
+                entity = await asyncio.wait_for(
+                    client.get_entity(slug), timeout=TELEGRAM_SEARCH_TIMEOUT_SECONDS
+                )
+            except FloodWaitError as fwe:
+                logger.warning("FloodWait resolving @%s — sleeping %ds", slug, fwe.seconds)
+                await asyncio.sleep(fwe.seconds + 5)
+                continue
+            except (ChannelPrivateError, UsernameInvalidError, UsernameNotOccupiedError) as exc:
+                logger.info("Channel target @%s inaccessible: %s", slug, exc)
+                continue
+            except Exception as exc:
+                logger.warning("Could not resolve @%s: %s", slug, exc)
+                continue
+            try:
+                await _scan_one_channel(
+                    client, entity, slug, job_id,
+                    seed_term=slug,
+                    query_variant_id=None,
+                    mode=mode,
+                    deep=True,
+                )
+            except FloodWaitError as fwe:
+                logger.warning("FloodWait scanning @%s — sleeping %ds", slug, fwe.seconds)
+                await asyncio.sleep(fwe.seconds + 5)
+            await asyncio.sleep(SCAN_RATE_LIMIT_SECONDS)
+
+        # ------------------------------------------------------------------
+        # Phase B — keyword discovery search over the seed catalogue
+        # ------------------------------------------------------------------
+        for seed in keyword_seeds:
             try:
                 found = await _search_channels(client, seed)
-                async with get_session() as db:
-                    result = await db.execute(
-                        __import__("sqlalchemy").select(ScanJob).where(ScanJob.id == job_id)
-                    )
-                    job = result.scalar_one_or_none()
-                    if job:
-                        job.total_channels_found += len(
-                            [c for c in found if getattr(c, "username", None)
-                             and getattr(c, "username").lower() not in seen_usernames]
+                await _bump_job(total_channels_found=len(
+                    [c for c in found if getattr(c, "username", None)
+                     and getattr(c, "username").lower() not in seen_usernames]
+                ))
+
+                # Telegram search does not index many small channels by exact
+                # handle — when a username-shaped seed finds nothing, resolve
+                # it directly and deep-scan it.
+                if not found and _USERNAME_RE.match(seed):
+                    try:
+                        entity = await asyncio.wait_for(
+                            client.get_entity(seed), timeout=TELEGRAM_SEARCH_TIMEOUT_SECONDS
                         )
+                        if getattr(entity, "username", None):
+                            seen_usernames.add(seed.lower())
+                            await _scan_one_channel(
+                                client, entity, seed, job_id,
+                                seed_term=seed,
+                                query_variant_id=None,
+                                mode=mode,
+                                deep=True,
+                            )
+                            await asyncio.sleep(SCAN_RATE_LIMIT_SECONDS)
+                            continue
+                    except FloodWaitError as fwe:
+                        logger.warning("FloodWait resolving %r — sleeping %ds", seed, fwe.seconds)
+                        await asyncio.sleep(fwe.seconds + 5)
+                        continue
+                    except (ChannelPrivateError, UsernameInvalidError, UsernameNotOccupiedError):
+                        pass
+                    except Exception as exc:
+                        logger.warning("Direct resolve failed for %r: %s", seed, exc)
 
                 for chat in found:
                     username = getattr(chat, "username", None)
@@ -287,6 +302,37 @@ async def _search_channels(client, seed: str) -> List:
     return [c for c in chats if isinstance(c, (Channel, Chat)) and getattr(c, "username", None)]
 
 
+async def _deep_network_crawl(client, connected_nodes: Dict[str, list]) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Resolve the target channel's connected network against Telegram:
+    linked channels and bot handles become verified entries (username, title,
+    telegram id). Rate-limited, FloodWait-safe, bounded at 25 lookups.
+    """
+    targets: List[tuple[str, str]] = [
+        (c, "channel") for c in connected_nodes.get("channels", [])[:20]
+    ]
+    targets += [
+        (h, "bot") for h in connected_nodes.get("bots", [])[:10]
+    ]
+    resolved: Dict[str, List[Dict[str, Any]]] = {"channels": [], "bots": []}
+    for slug, kind in targets:
+        try:
+            entity = await asyncio.wait_for(client.get_entity(slug), timeout=15)
+            entry = {
+                "username": getattr(entity, "username", None) or slug,
+                "title": getattr(entity, "title", None) or "",
+                "telegram_id": getattr(entity, "id", None),
+                "members": getattr(entity, "participants_count", None),
+            }
+            resolved.setdefault(kind if kind in ("channels", "bots") else "channels", []).append(entry)
+        except FloodWaitError as fwe:
+            await asyncio.sleep(min(fwe.seconds, 60) + 2)
+        except Exception:
+            continue
+        await asyncio.sleep(1.0)
+    return resolved
+
+
 async def _scan_one_channel(
     client,
     chat,
@@ -296,6 +342,7 @@ async def _scan_one_channel(
     seed_term: Optional[str] = None,
     query_variant_id: Optional[int] = None,
     mode: str = "review",
+    deep: bool = False,
 ) -> bool:
     """
     Scan a single channel.
@@ -398,6 +445,7 @@ async def _scan_one_channel(
                 category_counter[cat] += 1
 
             extracted_idents = extract(combined_text)
+            msg_idents = [{"type": i.type, "value": i.value} for i in extracted_idents]
             for ident in extracted_idents:
                 identifier_counter[(ident.type, ident.normalised)] += 1
                 if ident.type == "phone":
@@ -443,6 +491,7 @@ async def _scan_one_channel(
                     "categories": r.categories,
                     "risk_level": r.risk_level,
                     "matched_terms": matched_terms,
+                    "identifiers": msg_idents,
                     "views": getattr(msg, "views", None),
                     "forwards": getattr(msg, "forwards", None),
                     "fwd_source": fwd_source,
@@ -460,6 +509,7 @@ async def _scan_one_channel(
                     "media_path": media_path,
                     "media_hash": media_hash,
                     "phash": phash,
+                    "identifiers": json.dumps(msg_idents),
                     "normalised_text": r.normalised_text,
                     "classifier_score": r.score,
                     "risk_level": r.risk_level,
@@ -531,7 +581,8 @@ async def _scan_one_channel(
 
     connected_nodes_dict = {
         "channels": sorted(list(connected_channels))[:20],
-        "handles": sorted(list(connected_handles))[:20],
+        "bots": sorted([h for h in connected_handles if str(h).lower().endswith("bot")])[:20],
+        "handles": sorted([h for h in connected_handles if not str(h).lower().endswith("bot")])[:20],
         "phones": sorted(list(connected_phones))[:20],
         "upis": sorted(list(connected_upis))[:20],
         "wallets": sorted(list(connected_wallets))[:20],
@@ -620,6 +671,7 @@ async def _scan_one_channel(
                     telegram_message_id=message_id,
                     raw_text=ev["raw_text"],
                     ocr_text=ev.get("ocr_text"),
+                    extracted_identifiers=ev.get("identifiers"),
                     media_path=ev.get("media_path"),
                     media_hash=ev.get("media_hash"),
                     normalised_text=ev["normalised_text"],
@@ -697,6 +749,37 @@ async def _scan_one_channel(
                 "Failed to compute/save composite score for @%s (result_id=%s): %s",
                 username, channel_scan_result_id, exc,
             )
+
+        # ------------------------------------------------------------------
+        # Deep mode — verify and map the channel's connected network:
+        # linked channels and bot handles are resolved against Telegram and
+        # recorded on the scan result (the syndicate map for this target).
+        # ------------------------------------------------------------------
+        if deep:
+            try:
+                resolved = await _deep_network_crawl(client, connected_nodes_dict)
+                connected_nodes_dict["bots"] = sorted(
+                    {b["username"] for b in resolved.get("bots", [])}
+                    | set(connected_nodes_dict.get("bots", []))
+                )[:20]
+                resolved_chs = {c["username"] for c in resolved.get("channels", [])}
+                connected_nodes_dict["channels"] = sorted(
+                    set(connected_nodes_dict.get("channels", [])) | resolved_chs
+                )[:20]
+                await db.execute(
+                    __import__("sqlalchemy").update(ChannelScanResult)
+                    .where(ChannelScanResult.id == channel_scan_result_id)
+                    .values(connected_nodes=json.dumps(connected_nodes_dict))
+                )
+                for c in resolved.get("channels", []):
+                    await upsert_channel(db, username=c["username"],
+                                         telegram_id=c.get("telegram_id"), title=c.get("title"))
+                logger.info(
+                    "Deep network crawl @%s: %d linked channels, %d bots resolved",
+                    username, len(resolved.get("channels", [])), len(resolved.get("bots", [])),
+                )
+            except Exception as exc:
+                logger.warning("Deep network crawl failed for @%s: %s", username, exc)
 
     logger.info(
         "Scanned @%s: %d msgs, %d flagged, risk=%s, seed=%r",

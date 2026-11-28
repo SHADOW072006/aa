@@ -348,7 +348,7 @@ export const fetchScanResults = (
 export const addChannelFromScan = (jobId: number, resultId: number) =>
   api.post(`/scan/jobs/${jobId}/add-channel/${resultId}`).then(r => r.data);
 
-export const fetchDefaultSeeds = (profile = "illegal_trade") =>
+export const fetchDefaultSeeds = (profile = "discovery") =>
   api.get<{ count: number; profile: string; by_category: Record<string, number>; seeds: string[] }>(
     "/scan/seeds",
     { params: { profile } }

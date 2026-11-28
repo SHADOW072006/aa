@@ -860,6 +860,25 @@ export default function ChannelDetailModal({ usernameOrId, onClose, onWatchStatu
                           </div>
                         )}
 
+                        {(msg as any).identifiers && (msg as any).identifiers.length > 0 && (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] text-gray-500 uppercase tracking-wider">
+                              Identifiers:
+                            </span>
+                            {(msg as any).identifiers.map((it: { type: string; value: string }, idx: number) => (
+                              <button
+                                key={idx}
+                                onClick={() => navigator.clipboard?.writeText(it.value)}
+                                title={`Copy ${it.type}: ${it.value}`}
+                                className="bg-gray-800 border border-gray-600 text-gray-200 px-1.5 py-0.5 rounded text-[11px] font-mono hover:border-blue-500 transition-colors"
+                              >
+                                <span className="text-[9px] uppercase text-gray-500 mr-1">{it.type}</span>
+                                {it.value}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
                         {msg.provenance_status && (
                           <div className="flex flex-wrap items-center gap-2 text-[11px]">
                             <span

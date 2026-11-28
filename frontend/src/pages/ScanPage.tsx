@@ -291,11 +291,9 @@ export default function ScanPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [customSeeds, setCustomSeeds] = useState("");
   const [scanning, setScanning] = useState(false);
-  const [scanProfile, setScanProfile] = useState<"discovery" | "illegal_trade">("discovery");
   const [defaultSeeds, setDefaultSeeds] = useState<string[]>([]);
   const [seedCountsByCategory, setSeedCountsByCategory] = useState<Record<string, number>>({});
   const [showSeeds, setShowSeeds] = useState(false);
-  const [scanMode, setScanMode] = useState<"review" | "auto">("review");
   const [inspectUsername, setInspectUsername] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -339,11 +337,11 @@ export default function ScanPage() {
   }, []);
 
   useEffect(() => {
-    fetchDefaultSeeds(scanProfile).then((d) => {
+    fetchDefaultSeeds().then((d) => {
       setDefaultSeeds(d.seeds);
       setSeedCountsByCategory(d.by_category || {});
     });
-  }, [scanProfile]);
+  }, []);
 
   useEffect(() => {
     if (activeJob?.status === "done") loadResults(activeJob.id);
@@ -365,7 +363,7 @@ export default function ScanPage() {
       const seeds = customSeeds.trim()
         ? customSeeds.split("\n").map((s) => s.trim()).filter(Boolean)
         : undefined;
-      const { job_id } = await runScan(seeds, scanMode, scanProfile);
+      const { job_id } = await runScan(seeds);
       const job = await fetchScanJob(job_id);
       setActiveJob(job);
       setJobs((prev) => [job, ...prev.filter((j) => j.id !== job_id)]);
@@ -439,68 +437,20 @@ export default function ScanPage() {
           <div className="bg-gray-900 border border-gray-800 rounded-xl p-4">
             <p className="text-sm font-semibold text-gray-300 mb-3">Launch Scan</p>
 
-            <button
-              onClick={() => setShowSeeds((s) => !s)}
-              className="text-xs text-blue-400 hover:text-blue-300 mb-2 flex items-center gap-1"
-            >
-              {showSeeds ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-              {showSeeds ? "Hide custom seeds" : "Specify custom seeds"}
-            </button>
+            <textarea
+              value={customSeeds}
+              onChange={(e) => setCustomSeeds(e.target.value)}
+              placeholder={"t.me/link or @username  → deep-scan that channel\nkeyword  → discover channels by topic\n(one target per line, empty = discovery seeds)"}
+              rows={5}
+              className="w-full bg-gray-800 border border-gray-700 text-xs text-gray-300 rounded-lg px-3 py-2 mb-3 resize-none outline-none focus:border-blue-500 font-mono"
+            />
 
-            {showSeeds && (
-              <textarea
-                value={customSeeds}
-                onChange={(e) => setCustomSeeds(e.target.value)}
-                placeholder={"seed_term_1\nseed_term_2\n..."}
-                rows={6}
-                className="w-full bg-gray-800 border border-gray-700 text-xs text-gray-300 rounded-lg px-3 py-2 mb-2 resize-none outline-none focus:border-blue-500 font-mono"
-              />
-            )}
+            <p className="text-xs text-gray-500 mb-3 leading-relaxed">
+              <b className="text-gray-300">Channel link or @username</b> → deep-scan: last{" "}
+              <b>1,000 messages</b>, images OCR'd, connected channels &amp; bots mapped.{" "}
+              <b className="text-gray-300">Keywords</b> → discover new channels via the seed catalogue.
+            </p>
 
-            <div className="mb-3">
-              <p className="text-xs text-gray-400 mb-1.5 font-medium">Seed profile</p>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setScanProfile("discovery")}
-                  className={`flex-1 text-xs py-1.5 rounded-lg border transition-colors ${
-                    scanProfile === "discovery"
-                      ? "bg-blue-600 border-blue-500 text-white font-semibold"
-                      : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-                  }`}
-                >
-                  Discovery recon
-                </button>
-                <button
-                  onClick={() => setScanProfile("illegal_trade")}
-                  className={`flex-1 text-xs py-1.5 rounded-lg border transition-colors ${
-                    scanProfile === "illegal_trade"
-                      ? "bg-purple-600 border-purple-500 text-white font-semibold"
-                      : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-                  }`}
-                >
-                  Illegal-trade recon
-                </button>
-              </div>
-            </div>
-
-            {!showSeeds && (
-              <p className="text-xs text-gray-500 mb-3 leading-relaxed">
-                Profile <b className="text-gray-300">{scanProfile}</b> ·{" "}
-                <b>{defaultSeeds.length} active seeds</b>{" "}
-                {scanProfile === "discovery"
-                  ? "using title-style channel & gateway queries."
-                  : "across core crime-vocabulary categories."}
-              </p>
-            )}
-
-            <div className="mb-3">
-              <p className="text-xs text-gray-400 mb-1.5 font-medium">Scan mode</p>
-              <div className="flex gap-2">
-                <button onClick={() => setScanMode("review")} className={`flex-1 text-xs py-1.5 rounded-lg border transition-colors ${scanMode === "review" ? "bg-blue-600 border-blue-500 text-white font-semibold" : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"}`}>Review Only</button>
-                <button onClick={() => setScanMode("auto")} className={`flex-1 text-xs py-1.5 rounded-lg border transition-colors ${scanMode === "auto" ? "bg-orange-600 border-orange-500 text-white font-semibold" : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"}`}>Auto-Add</button>
-              </div>
-              <p className="text-[10px] text-gray-600 mt-1">{scanMode === "review" ? "Results listed for analyst review. No channels added automatically." : "HIGH-risk channels with 3+ HIGH messages auto-added to watchlist."}</p>
-            </div>
             <button
               onClick={handleRunScan}
               disabled={scanning || isRunning}
@@ -520,7 +470,7 @@ export default function ScanPage() {
             {defaultSeeds.length > 0 && (
               <details className="mt-3">
                 <summary className="text-xs text-gray-600 cursor-pointer hover:text-gray-400">
-                  View {defaultSeeds.length} default seeds
+                  View {defaultSeeds.length} discovery seeds
                 </summary>
                 <div className="mt-2 flex flex-wrap gap-1 max-h-36 overflow-y-auto">
                   {defaultSeeds.map((s) => (
@@ -773,7 +723,7 @@ export default function ScanPage() {
 
               <div>
                 <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2.5">
-                  Active Seed Catalogue ({scanProfile} · {defaultSeeds.length} seeds)
+                  Active Seed Catalogue ({defaultSeeds.length} seeds)
                 </p>
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                   {[
