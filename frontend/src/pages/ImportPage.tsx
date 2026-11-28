@@ -40,6 +40,21 @@ interface ImportAnalysis {
     shared_across_channels: number;
   };
   media_rows?: number;
+  field_mapping?: {
+    columns: Record<string, string>;
+    mapped: number;
+    unused: number;
+  };
+  channel_assessment?: Array<{
+    channel: string;
+    messages: number;
+    flagged: number;
+    high: number;
+    identifiers: number;
+    top_categories: string[];
+    composite_score: number;
+    verdict: string;
+  }>;
   sample_flagged: Array<{
     row_index: number;
     channel: string;
@@ -268,6 +283,67 @@ export default function ImportPage() {
               <p className="text-[10px] text-gray-500 uppercase tracking-wider">Identifiers</p>
             </div>
           </div>
+
+          {/* Channel scam verdicts — project's own composite scorer */}
+          {analysis.channel_assessment && analysis.channel_assessment.length > 0 && (
+            <div className="mb-4">
+              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1.5">
+                Channel assessment — composite scam score (same engine as live scans)
+              </p>
+              <div className="space-y-1">
+                {analysis.channel_assessment.map((c) => (
+                  <div key={c.channel} className="flex items-center justify-between text-xs bg-gray-800/40 rounded-lg px-3 py-1.5 gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`font-semibold shrink-0 ${
+                          c.verdict === "scam-related"
+                            ? "text-red-400"
+                            : c.verdict === "suspicious"
+                              ? "text-amber-400"
+                              : "text-green-400"
+                        }`}
+                      >
+                        {c.verdict === "scam-related" ? "SCAM" : c.verdict === "suspicious" ? "SUSP" : "CLEAN"}
+                      </span>
+                      <span className="text-gray-300 truncate">@{c.channel}</span>
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] text-gray-500 shrink-0">
+                      <span>{c.messages} msgs</span>
+                      <span className={c.flagged > 0 ? "text-red-400" : ""}>{c.flagged} flagged</span>
+                      {c.top_categories.length > 0 && (
+                        <span className="hidden sm:inline">{c.top_categories.slice(0, 2).join(", ").replace(/_/g, " ")}</span>
+                      )}
+                      <span className="font-mono text-gray-300">{(c.composite_score * 100).toFixed(0)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Column mapping — which file columns the project actually uses */}
+          {analysis.field_mapping && Object.keys(analysis.field_mapping.columns).length > 0 && (
+            <div className="mb-4">
+              <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-1.5">
+                Column mapping — project fields ({analysis.field_mapping.mapped} used, {analysis.field_mapping.unused} unused)
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(analysis.field_mapping.columns).map(([col, role]) => (
+                  <span
+                    key={col}
+                    className={`text-[11px] px-2 py-0.5 rounded-full border font-mono ${
+                      role === "not used"
+                        ? "bg-gray-900 text-gray-600 border-gray-800"
+                        : "bg-gray-800/70 text-gray-300 border-gray-700/70"
+                    }`}
+                  >
+                    {col} → {role}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-1.5 mb-3">
             {Object.entries(analysis.classification.by_risk).map(([risk, n]) => (
               <span key={risk} className={`text-xs px-2 py-0.5 rounded-full border ${risk === "HIGH" ? "bg-red-500/15 text-red-300 border-red-500/30" : "bg-amber-500/15 text-amber-300 border-amber-500/30"}`}>

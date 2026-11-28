@@ -49,6 +49,13 @@ def compute_original_text_hash(text: Optional[str]) -> Optional[str]:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def compute_media_hash_bytes(data: bytes) -> Optional[str]:
+    """SHA-256 of raw media bytes (in-RAM variant), or None if empty."""
+    if not data:
+        return None
+    return hashlib.sha256(data).hexdigest()
+
+
 def compute_media_hash(file_path: str | Path) -> Optional[str]:
     """SHA-256 of a local media file's raw bytes, or None if missing."""
     p = Path(file_path)

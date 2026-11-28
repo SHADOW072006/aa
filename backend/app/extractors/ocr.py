@@ -13,6 +13,7 @@ Devanagari digits (०-९) in OCR output are normalised to ASCII (0-9).
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import re
 from pathlib import Path
@@ -81,8 +82,9 @@ def _normalise_ocr_text(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _run_multivariant_ocr(image_path: str, reader_hi, reader_en) -> Optional[str]:
-    with Image.open(image_path) as im:
+def _run_multivariant_ocr(image_source, reader_hi, reader_en) -> Optional[str]:
+    """Multi-variant OCR over a file path or an in-memory image (BytesIO)."""
+    with Image.open(image_source) as im:
         rgb = im.convert("RGB")
         orig_arr = np.array(rgb)
         scale = 1.5 if max(rgb.width, rgb.height) < 1100 else 1.0
@@ -140,4 +142,31 @@ async def extract_text_from_image(image_path: str) -> Optional[str]:
         return text
     except Exception as exc:
         logger.warning("OCR failed for %s: %s", image_path, exc)
+        return None
+
+
+async def extract_text_from_bytes(image_bytes: bytes) -> Optional[str]:
+    """
+    Multi-variant OCR on in-memory image bytes (no temp files on disk).
+    Returns extracted, digit-normalised text joined into a single string,
+    or None on failure.
+    """
+    if not image_bytes:
+        return None
+
+    reader_hi, reader_en = await _get_readers()
+    if reader_hi is None and reader_en is None:
+        return None
+
+    try:
+        loop = asyncio.get_event_loop()
+        text = await loop.run_in_executor(
+            None,
+            lambda: _run_multivariant_ocr(io.BytesIO(image_bytes), reader_hi, reader_en),
+        )
+        if text:
+            logger.debug("OCR extracted %d chars from in-memory image", len(text))
+        return text
+    except Exception as exc:
+        logger.warning("OCR failed for in-memory image: %s", exc)
         return None

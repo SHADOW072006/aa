@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import logging
 import re
@@ -13,7 +14,7 @@ from telethon.tl.types import Channel, Chat
 
 from app.classifiers.classifier import classify
 from app.core.config import settings
-from app.collectors.import_handler import _cached_ocr, _image_phash
+from app.collectors.import_handler import _cached_ocr_bytes, _image_phash_bytes
 from app.db.crud import (
     upsert_channel,
     upsert_evidence_message,
@@ -22,7 +23,7 @@ from app.db.crud import (
 from app.db.database import get_session
 from app.db.models import ChannelScanResult, ScanJob
 from app.extractors.identifier_extractor import extract
-from app.services.evidence_hashing import compute_media_hash
+from app.services.evidence_hashing import compute_media_hash_bytes
 from app.services.pivot_service import extract_pivot_candidates, save_pivot_candidates
 from app.services.scoring_service import compute_composite_score, save_channel_score
 
@@ -396,34 +397,30 @@ async def _scan_one_channel(
 
     try:
         ocr_budget = SCAN_OCR_MAX_IMAGES
-        media_dir: Optional[Path] = None
-        username_slug = __import__("re").sub(r"[^A-Za-z0-9_-]", "", username)[:40] or "chan"
 
         async for msg in client.iter_messages(username, limit=SCAN_MESSAGES_PER_CHANNEL):
             text = (getattr(msg, "message", None) or "").strip()
             photo = getattr(msg, "photo", None)
             ocr_text: Optional[str] = None
-            media_path: Optional[str] = None
             media_hash: Optional[str] = None
             phash: Optional[str] = None
 
-            # Image-only (or captioned) posts: download a bounded number of
-            # photos and OCR them so posters reach the classifier — previously
-            # every photo-only ad silently vanished from scan results.
+            # Image-only (or captioned) posts: OCR a bounded number of photos
+            # so posters reach the classifier — previously every photo-only ad
+            # silently vanished from scan results. Photos are downloaded into
+            # RAM (file=BytesIO) and never written to local storage; the
+            # SHA-256 media hash preserves evidence integrity and keys the
+            # OCR cache.
             if photo is not None and ocr_budget > 0:
                 ocr_budget -= 1
                 try:
-                    if media_dir is None:
-                        media_dir = Path(settings.IMPORT_MEDIA_ROOT).resolve() / "scan_media" / username_slug
-                        media_dir.mkdir(parents=True, exist_ok=True)
-                    downloaded = await client.download_media(
-                        msg, file=str(media_dir / str(getattr(msg, "id", "img")))
-                    )
-                    if downloaded:
-                        media_path = str(downloaded)
-                        media_hash = compute_media_hash(downloaded)
-                        phash = _image_phash(downloaded)
-                        ocr_text = (await _cached_ocr(Path(downloaded), media_hash) or "").strip() or None
+                    buf = io.BytesIO()
+                    await client.download_media(msg, file=buf)
+                    image_bytes = buf.getvalue()
+                    if image_bytes:
+                        media_hash = compute_media_hash_bytes(image_bytes)
+                        phash = _image_phash_bytes(image_bytes)
+                        ocr_text = (await _cached_ocr_bytes(image_bytes, media_hash) or "").strip() or None
                 except FloodWaitError:
                     raise
                 except Exception as exc:
@@ -510,7 +507,7 @@ async def _scan_one_channel(
                     "telegram_message_id": message_id,
                     "raw_text": text,
                     "ocr_text": ocr_text,
-                    "media_path": media_path,
+                    "media_path": None,  # photos stay in RAM; hash identifies the media
                     "media_hash": media_hash,
                     "phash": phash,
                     "identifiers": json.dumps(msg_idents),
@@ -680,7 +677,7 @@ async def _scan_one_channel(
                     media_hash=ev.get("media_hash"),
                     normalised_text=ev["normalised_text"],
                     message_timestamp=ev.get("message_timestamp"),
-                    ocr_outcome="success" if ev.get("ocr_text") else ("skipped" if ev.get("media_path") else "not_applicable"),
+                    ocr_outcome="success" if ev.get("ocr_text") else ("skipped" if ev.get("media_hash") else "not_applicable"),
                 )
                 obs = await insert_evidence_observation(
                     db,
