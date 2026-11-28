@@ -592,6 +592,7 @@ async def process_rows(
                         media_path=validated_img_str,
                         image_phash=_image_phash(validated_path),
                         forwarded_from=(str(row["forwarded_from"]).strip()[:256] if row.get("forwarded_from") else None),
+                        import_batch_id=batch_id,
                         created_at=created_at,
                         source=default_source,
                     )

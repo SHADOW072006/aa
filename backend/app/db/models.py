@@ -125,6 +125,8 @@ class Message(Base):
     collected_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
     # Import source: 'telegram' | 'csv_import' | 'json_import'
     source: Mapped[str] = mapped_column(String(32), default="telegram")
+    # Import batch that produced this row (nullable for collector-scraped rows)
+    import_batch_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
 
     channel: Mapped["Channel"] = relationship(back_populates="messages")
     alert: Mapped[Optional["Alert"]] = relationship(back_populates="message", uselist=False)

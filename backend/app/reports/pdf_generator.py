@@ -6,6 +6,7 @@ Uses ReportLab to produce forensic dossiers for channels, scans, and syndicate n
 from __future__ import annotations
 
 import io
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -1194,7 +1195,6 @@ def generate_channel_dossier_pdf(channel: Dict[str, Any], network: Optional[Dict
     doc.build(story, canvasmaker=NumberedCanvas)
     return buf.getvalue()
 
-
 def _meta_table(rows: List[List[Any]]) -> Table:
     t = Table(rows, colWidths=[110, 150, 110, 145])
     t.setStyle(TableStyle([
@@ -1218,3 +1218,162 @@ def _provenance_summary(sample_msgs: List[Dict[str, Any]]) -> str:
         1 for m in sample_msgs if m.get("provenance_status") in ("verified_hashes", "hash_backfilled")
     )
     return f"{verified}/{len(sample_msgs)} intercept hashes verified"
+
+
+def generate_import_batch_pdf(batch: Dict[str, Any], stats: Dict[str, Any]) -> bytes:
+    """
+    Forensic report for one data-import batch: what the uploaded file
+    contained, what was classified, which channels and identifiers it
+    introduced, and the flagged intercept samples.
+    """
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=40, rightMargin=40, topMargin=50, bottomMargin=55)
+    styles = _get_styles()
+    story: List[Any] = []
+
+    generated = datetime.utcnow()
+    filename = _fs(batch.get("filename", "upload"))
+    slug = re.sub(r"[^A-Za-z0-9]", "", filename)[:20] or "DATA"
+
+    story.append(Paragraph("DATA IMPORT REPORT", styles["DocTitle"]))
+    story.append(Paragraph(f"SOURCE FILE: {_fs(filename).upper()}", styles["DocSubtitle"]))
+    story.append(Spacer(1, 4))
+
+    case_data = [
+        [Paragraph("Report Reference:", styles["MetaLabel"]),
+         Paragraph(f"<b>TM-IMPORT-{generated.strftime('%Y%m%d')}-{batch.get('id', 0)}-{slug}</b>", styles["MetaValue"]),
+         Paragraph("Generated:", styles["MetaLabel"]),
+         Paragraph(generated.strftime("%Y-%m-%d %H:%M UTC"), styles["MetaValue"])],
+        [Paragraph("Source File:", styles["MetaLabel"]),
+         Paragraph(_fs(filename), styles["MetaValue"]),
+         Paragraph("Source Type:", styles["MetaLabel"]),
+         Paragraph(_fs(batch.get("source_type", "")), styles["MetaValue"])],
+        [Paragraph("Imported:", styles["MetaLabel"]),
+         Paragraph(f"<b>{batch.get('imported_count', 0)}</b>", styles["MetaValue"]),
+         Paragraph("Duplicates Skipped:", styles["MetaLabel"]),
+         Paragraph(str(batch.get("duplicate_count", 0)), styles["MetaValue"])],
+        [Paragraph("Row Errors:", styles["MetaLabel"]),
+         Paragraph(str(batch.get("failed_count", 0)), styles["MetaValue"]),
+         Paragraph("Analysis Tool:", styles["MetaLabel"]),
+         Paragraph("TeleMonitor v1.3.0 (intent_v3)", styles["MetaValue"])],
+    ]
+    story.append(_meta_table(case_data))
+    story.append(Spacer(1, 8))
+
+    chs = stats.get("channels", [])
+    flagged_total = sum(c.get("flagged", 0) for c in chs)
+    ident_total = len(stats.get("top_identifiers", []))
+    story.append(Paragraph("EXECUTIVE SUMMARY", styles["Heading2"]))
+    summary = (
+        f"The file contained <b>{stats.get('rows', 0)}</b> records across <b>{len(chs)}</b> channels; "
+        f"<b>{batch.get('imported_count', 0)}</b> messages were stored and classified, "
+        f"<b>{flagged_total}</b> intercepts flagged across the batch, and "
+        f"<b>{ident_total}</b> distinct contact/financial identifiers extracted. "
+        f"Every stored message carries SHA-256 evidence hashes for chain-of-custody verification."
+    )
+    story.append(Paragraph(summary, styles["Body"]))
+    story.append(Spacer(1, 8))
+
+    ch_rows = [[
+        Paragraph("Channel", styles["TableHeader"]),
+        Paragraph("Messages", styles["TableHeader"]),
+        Paragraph("Flagged", styles["TableHeader"]),
+        Paragraph("Risk", styles["TableHeader"]),
+    ]]
+    for c in chs:
+        ch_rows.append([
+            Paragraph(_fs("@" + c.get("username", "")), styles["Body"]),
+            Paragraph(str(c.get("messages", 0)), styles["Body"]),
+            Paragraph(str(c.get("flagged", 0)), styles["Body"]),
+            Paragraph(_fs(c.get("risk", "-")), styles["Body"]),
+        ])
+    if len(ch_rows) > 1:
+        t_ch = Table(ch_rows, colWidths=[230, 95, 95, 95])
+        t_ch.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
+            ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#cbd5e1")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#e2e8f0")),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+        ]))
+        story.append(t_ch)
+        story.append(Spacer(1, 10))
+
+    idents = stats.get("top_identifiers", [])
+    if idents:
+        story.append(Paragraph("EXTRACTED IDENTIFIERS &amp; FINANCIAL INSTRUMENTS", styles["Heading2"]))
+        i_rows = [[
+            Paragraph("Type", styles["TableHeader"]),
+            Paragraph("Identifier Value", styles["TableHeader"]),
+            Paragraph("Occurrences", styles["TableHeader"]),
+        ]]
+        for it in idents[:40]:
+            i_rows.append([
+                Paragraph(_fs(it.get("type", "").upper()), styles["BodyBold"]),
+                Paragraph(_fs(it.get("value", "")), styles["Body"]),
+                Paragraph(str(it.get("count", 1)), styles["Body"]),
+            ])
+        t_i = Table(i_rows, colWidths=[100, 320, 95])
+        t_i.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
+            ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#cbd5e1")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#e2e8f0")),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+        ]))
+        story.append(t_i)
+        story.append(Spacer(1, 10))
+
+    cats = stats.get("categories", [])
+    if cats:
+        story.append(Paragraph("FLAGGED INTERCEPTS BY CRIME CATEGORY", styles["Heading2"]))
+        story.append(Paragraph("  •  ".join(f"<b>{_fs(c['category'])}</b> ({c['count']})" for c in cats), styles["BodyBold"]))
+        story.append(Spacer(1, 10))
+
+    samples = stats.get("flagged_samples", [])
+    if samples:
+        story.append(Paragraph("FLAGGED INTERCEPT SAMPLES", styles["Heading2"]))
+        for idx, m in enumerate(samples[:12], 1):
+            ev_content: List[Any] = [
+                Paragraph(
+                    f"<b>INTERCEPT #{idx}</b> — Risk: <font color='#dc2626'><b>{_fs(m.get('risk'))} ({m.get('score', 0)*100:.0f}%)</b></font>"
+                    f" | Channel: @{_fs(m.get('channel'))} | Date: {_fs(str(m.get('date'))[:19])}",
+                    styles["MetaLabel"],
+                ),
+                Spacer(1, 2),
+            ]
+            if m.get("ocr"):
+                ev_content.append(Paragraph(f"\"{_fs(m.get('ocr'))}\"", styles["MsgTranscript"]))
+                ev_content.append(Paragraph("<b>(recovered from image via OCR)</b>", styles["MetaLabel"]))
+            else:
+                ev_content.append(Paragraph(f"\"{_fs(m.get('text'))}\"", styles["MsgTranscript"]))
+            t_ev = Table([[ev_content]], colWidths=[515])
+            t_ev.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ffffff")),
+                ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#e2e8f0")),
+                ("LINELEFT", (0, 0), (0, 0), 3, colors.HexColor("#dc2626") if m.get("risk") == "HIGH" else colors.HexColor("#f59e0b")),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ]))
+            story.append(KeepTogether(t_ev))
+            story.append(Spacer(1, 6))
+
+    story.append(Spacer(1, 8))
+    story.append(Paragraph("METHODOLOGY &amp; HANDLING NOTES", styles["Heading2"]))
+    story.append(Paragraph(
+        "This report summarises one data-import batch processed by TeleMonitor. Uploaded records were "
+        "classified by the intent_v3 explainable rules engine, identifiers were extracted per record, and "
+        "every stored message carries SHA-256 evidence hashes over (platform, channel, message id, "
+        "timestamp, content, media) for chain-of-custody verification. Re-uploading the same file adds "
+        "nothing — duplicate records are detected and skipped. "
+        "<b>This document is an investigative lead generated from public data; it is not proof of "
+        "wrongdoing and requires verification by authorised investigators.</b>",
+        styles["Body"],
+    ))
+
+    doc.build(story, canvasmaker=NumberedCanvas)
+    return buf.getvalue()

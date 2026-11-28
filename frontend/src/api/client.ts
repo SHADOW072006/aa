@@ -171,6 +171,15 @@ export const importJSON = (file: File) => {
   return api.post("/import/json", form).then((r) => r.data);
 };
 
+export const importValidate = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return api.post("/import/validate", form).then((r) => r.data);
+};
+
+export const getImportBatchPdfUrl = (batchId: number) =>
+  `/api/import/batch/${batchId}/export/pdf`;
+
 
 // ── Scan & Channel Intelligence API ──────────────────────────────────────────────
 
