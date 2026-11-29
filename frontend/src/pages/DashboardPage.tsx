@@ -22,18 +22,19 @@ import {
 } from "lucide-react";
 import BrandEmblem from "../components/BrandEmblem";
 import ChannelDetailModal from "../components/ChannelDetailModal";
-import IndiaGeoMap from "../components/IndiaGeoMap";
 import ThreatAnalyticsChart from "../components/ThreatAnalyticsChart";
+import ThreatSurfaceCard from "../components/ThreatSurfaceCard";
 import {
   clearAllData,
   downloadAuthenticatedPdf,
   fetchAlertStats,
   fetchAlerts,
+  fetchChannels,
   fetchScanJobs,
   getChannelPdfUrl,
   reviewAlert,
 } from "../api/client";
-import type { Alert, AlertStats, ScanJob } from "../api/client";
+import type { Alert, AlertStats, Channel, ScanJob } from "../api/client";
 import { groupAlerts } from "../utils/alertGrouping";
 import { formatCategory, formatDateTime, formatRelativeTime } from "../utils/formatters";
 
@@ -83,6 +84,7 @@ export default function DashboardPage() {
   const navigate = useNavigate();
   const [stats, setStats] = useState<AlertStats | null>(null);
   const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [channels, setChannels] = useState<Channel[]>([]);
   const [scanJobs, setScanJobs] = useState<ScanJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -97,13 +99,15 @@ export default function DashboardPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const [s, a, jobs] = await Promise.all([
+      const [s, a, chList, jobs] = await Promise.all([
         fetchAlertStats(),
         fetchAlerts({ limit: 200 }),
+        fetchChannels().catch(() => [] as Channel[]),
         fetchScanJobs(0, 5).catch(() => [] as ScanJob[]),
       ]);
       setStats(s);
       setAlerts(a);
+      setChannels(chList);
       setScanJobs(jobs);
       setError(null);
     } catch (err) {
@@ -544,10 +548,13 @@ export default function DashboardPage() {
         </div>
 
         <div className="lg:col-span-4">
-          <IndiaGeoMap
-            alerts={rangeAlerts}
+          <ThreatSurfaceCard
+            channels={channels}
             topCategories={stats?.top_categories ?? []}
-            onSelectRegion={(reg) => navigate(`/alerts`)}
+            contacts={contacts}
+            onInspectChannel={(username) => setInspectUsername(username)}
+            onSelectCategory={(cat) => navigate(`/alerts?category=${encodeURIComponent(cat)}`)}
+            onSelectContact={(q) => navigate(`/search?q=${encodeURIComponent(q)}`)}
           />
         </div>
 
