@@ -1012,6 +1012,82 @@
     "सीवीवी डेटा": {
       "category": "carding",
       "weight": 0.95
+    },
+    "cashout available": {
+      "category": "mule_recruitment",
+      "weight": 0.95
+    },
+    "doing cashout": {
+      "category": "mule_recruitment",
+      "weight": 0.95
+    },
+    "caseout": {
+      "category": "mule_recruitment",
+      "weight": 0.92
+    },
+    "doing caseout": {
+      "category": "mule_recruitment",
+      "weight": 0.95
+    },
+    "doing mbanking": {
+      "category": "mule_recruitment",
+      "weight": 0.95
+    },
+    "mbanking": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "pin reset bypass": {
+      "category": "card_sale",
+      "weight": 0.98
+    },
+    "pin reset": {
+      "category": "card_sale",
+      "weight": 0.85
+    },
+    "auto token": {
+      "category": "phishing_kit",
+      "weight": 0.95
+    },
+    "autotoken": {
+      "category": "phishing_kit",
+      "weight": 0.95
+    },
+    "autotoken bot": {
+      "category": "phishing_kit",
+      "weight": 0.98
+    },
+    "sms token": {
+      "category": "phishing_kit",
+      "weight": 0.95
+    },
+    "token interception": {
+      "category": "phishing_kit",
+      "weight": 0.98
+    },
+    "token forward": {
+      "category": "phishing_kit",
+      "weight": 0.95
+    },
+    "safe fund": {
+      "category": "mule_recruitment",
+      "weight": 0.9
+    },
+    "all khali": {
+      "category": "account_sale",
+      "weight": 0.9
+    },
+    "bp with pin": {
+      "category": "card_sale",
+      "weight": 0.95
+    },
+    "ippb bank": {
+      "category": "account_sale",
+      "weight": 0.7
+    },
+    "fino bank": {
+      "category": "account_sale",
+      "weight": 0.7
     }
   },
   "emojis": {

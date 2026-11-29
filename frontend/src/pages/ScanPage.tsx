@@ -336,19 +336,20 @@ export default function ScanPage() {
     if (!activeJob || (activeJob.status !== "running" && activeJob.status !== "pending")) return;
     const t = setInterval(async () => {
       try {
-        const updated = await fetchScanJob(activeJob.id);
+        const [updated, partialResults] = await Promise.all([
+          fetchScanJob(activeJob.id),
+          fetchScanResults(activeJob.id, {
+            risk_level: riskFilter || undefined,
+            category: categoryFilter || undefined,
+            search: searchQuery.trim() || undefined,
+          }).catch(() => [] as ChannelScanResult[]),
+        ]);
         setActiveJob(updated);
+        setResults(partialResults);
         setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
         if (updated.status === "done" || updated.status === "failed" || updated.status === "interrupted") {
           clearInterval(t);
-          if (updated.status === "done") {
-            const res = await fetchScanResults(updated.id, {
-              risk_level: riskFilter || undefined,
-              category: categoryFilter || undefined,
-              search: searchQuery.trim() || undefined,
-            });
-            setResults(res);
-          }
+          void fetchScanJobs().then(setJobs).catch(() => {});
         }
       } catch {
         clearInterval(t);

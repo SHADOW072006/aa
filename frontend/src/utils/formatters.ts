@@ -1,18 +1,28 @@
 import { format, formatDistanceToNow, formatDistanceToNowStrict } from "date-fns";
 
+/** Parse backend ISO/SQLite UTC timestamps accurately into local Date. */
+export function parseApiDate(value?: string | Date | null): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  const isoLike = trimmed.includes(" ") && !trimmed.includes("T") ? trimmed.replace(" ", "T") : trimmed;
+  const withTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(isoLike) ? isoLike : `${isoLike}Z`;
+  const dt = new Date(withTz);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
 /** Format an ISO timestamp as `29 Nov 2026, 00:13` consistently app-wide. */
 export function formatDateTime(value?: string | Date | null): string {
-  if (!value) return "—";
-  const dt = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(dt.getTime())) return "—";
+  const dt = parseApiDate(value);
+  if (!dt) return "—";
   return format(dt, "d MMM yyyy, HH:mm");
 }
 
 /** Format an ISO timestamp as a crisp relative distance (`5 days ago`). */
 export function formatRelativeTime(value?: string | Date | null, strict = false): string {
-  if (!value) return "—";
-  const dt = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(dt.getTime())) return "—";
+  const dt = parseApiDate(value);
+  if (!dt) return "—";
   return strict
     ? formatDistanceToNowStrict(dt, { addSuffix: true })
     : formatDistanceToNow(dt, { addSuffix: true });

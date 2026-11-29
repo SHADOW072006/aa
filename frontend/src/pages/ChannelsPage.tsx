@@ -58,7 +58,7 @@ export default function ChannelsPage() {
     try {
       const [chData, alData] = await Promise.all([
         fetchChannels(),
-        fetchAlerts({ limit: 500 }).catch(() => [] as Alert[]),
+        fetchAlerts({ limit: 200 }).catch(() => [] as Alert[]),
       ]);
       setChannels(chData);
       setAlerts(alData);

@@ -64,7 +64,7 @@ _WEAK_OBJECT_TERMS: Set[str] = {
     "full kit", "voter id", "savings bank", "aadhaar pan", "hdfc ca", "icici ca", "sbi ca", "axis ca",
     "bank account", "saving account", "current account", "merchant account", "merchant upi",
     "upi account", "bank kit", "rupay debit card", "visa debit card", "mastercard debit",
-    "khata", "bank khata", "company account", "atm pin",
+    "khata", "bank khata", "company account", "atm pin", "mbanking", "ippb bank", "fino bank",
     "बैंक खाता", "बैंक अकाउंट", "सेविंग अकाउंट", "करंट अकाउंट", "चालू खाता",
     "कंपनी अकाउंट", "एटीएम कार्ड", "डेबिट कार्ड", "क्रेडिट कार्ड", "एटीएम पिन",
     # "goods" slang and weapons/objects named without sale phrasing
@@ -147,9 +147,10 @@ _BUYER_INTENT_RE = re.compile(
 )
 
 _CTA_PAYMENT_RE = re.compile(
-    r"(?<!\w)(?:dm|dm\s+me|inbox|ping|contact|whatsapp|telegram|escrow|cod|"
+    r"(?<!\w)(?:dm|dm\s+me|inbox|come\s+ib|ib\s+aao|ping|to\s+order|contact|whatsapp|telegram|"
+    r"wickr(?:\s+id)?|wire\s+id|escrow|cod|"
     r"cash\s+on\s+delivery|home\s+delivery|direct\s+deal|upi|usdt|btc|cashout|"
-    r"price|rate|bulk|wholesale|संपर्क|डिलीवरी|होम\s+डिलीवरी|कैश\s+ऑन\s+डिलीवरी)(?!\w)",
+    r"price|rate|bulk|wholesale|संपर्क|डिलीवरी|होम\s+डिलीवरी|कैश\s+ऑन\s+डिलीवरी|बिटकॉइन|यूएसडीटी)(?!\w)",
     re.IGNORECASE,
 )
 

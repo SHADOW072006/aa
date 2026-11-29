@@ -51,6 +51,7 @@ _USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,63}$")
 
 
 def _parse_channel_target(target: str) -> Optional[str]:
+    """Return a channel username only for explicit links (`t.me/...`) or `@handles`."""
     t = (target or "").strip()
     if not t:
         return None
@@ -58,9 +59,9 @@ def _parse_channel_target(target: str) -> Optional[str]:
     if m:
         return m.group("slug")
     if t.startswith("@"):
-        t = t[1:]
-    if _USERNAME_RE.match(t):
-        return t
+        candidate = t[1:]
+        if _USERNAME_RE.match(candidate):
+            return candidate
     return None
 
 DEFAULT_SEEDS: List[str] = [entry["seed_text"] for entry in DEFAULT_SEED_CATALOGUE]
@@ -365,6 +366,12 @@ async def _scan_one_channel(
     # Normalise seed_term fallback
     effective_seed_term = seed_term if seed_term is not None else seed
 
+    # Channel storefront context (public title/bio) used to corroborate CTA/handle
+    # posts inside channels whose bio/title itself advertises contraband.
+    profile_text = " ".join(filter(None, [title, channel_desc])).strip()
+    profile_cls = classify(profile_text) if profile_text else None
+    has_illicit_profile = bool(profile_cls and profile_cls.categories)
+
     # Check if already in watchlist
     from sqlalchemy import select
     async with get_session() as db:
@@ -476,7 +483,12 @@ async def _scan_one_channel(
             if not combined_text.strip():
                 continue
 
+            extracted_idents = extract(combined_text)
             r = classify(combined_text)
+            if has_illicit_profile and not r.is_flagged and (extracted_idents or "@" in combined_text):
+                corroborated = classify(f"{profile_text} | {combined_text}")
+                if corroborated.score > r.score:
+                    r = corroborated
             scores.append(r.score)
             if r.is_flagged:
                 flagged_scores.append(r.score)
@@ -489,7 +501,6 @@ async def _scan_one_channel(
             for cat in r.categories:
                 category_counter[cat] += 1
 
-            extracted_idents = extract(combined_text)
             msg_idents = [{"type": i.type, "value": i.value} for i in extracted_idents]
             for ident in extracted_idents:
                 identifier_counter[(ident.type, ident.normalised)] += 1
