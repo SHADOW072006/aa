@@ -24,7 +24,15 @@ from app.db.crud import (
     mark_alert_reviewed,
 )
 from app.db.database import get_db
-from app.db.models import Alert, Channel, EvidenceMessage, EvidenceObservation, Identifier, Message
+from app.db.models import (
+    Alert,
+    Channel,
+    ChannelScanResult,
+    EvidenceMessage,
+    EvidenceObservation,
+    Identifier,
+    Message,
+)
 from app.extractors.identifier_extractor import CONTACT_TYPES, mask_identifier
 from app.services.evidence_hashing import provenance_note_for_status
 from app.services.minhash_service import get_minhash_index
@@ -144,9 +152,186 @@ def _serialise_alert(
     }
 
 
+# ── Scan hits ────────────────────────────────────────────────────────────────
+# The channel scanner writes its findings to evidence_messages /
+# evidence_observations and never creates Alert rows (only the live collector,
+# imports and reclassification do). These helpers expose MEDIUM/HIGH scan
+# findings in the same shape as alerts so the dashboard can show them.
+
+_FLAG_LEVELS = ("HIGH", "MEDIUM")
+
+
+def _latest_flagged_obs_ids():
+    """Subquery: newest observation id per evidence message, among flagged ones.
+
+    A message re-scanned by several jobs has several observations; only the
+    latest classification counts, so each message is one scan hit.
+    """
+    latest = (
+        select(func.max(EvidenceObservation.id).label("obs_id"))
+        .group_by(EvidenceObservation.evidence_message_id)
+        .subquery()
+    )
+    return (
+        select(EvidenceObservation.id)
+        .join(latest, latest.c.obs_id == EvidenceObservation.id)
+        .where(EvidenceObservation.risk_level.in_(_FLAG_LEVELS))
+    )
+
+
+def _json_list(raw: Optional[str]) -> list:
+    if not raw:
+        return []
+    try:
+        val = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return val if isinstance(val, list) else []
+
+
+def _serialise_scan_hit(
+    obs: EvidenceObservation,
+    ev: EvidenceMessage,
+    channel_title: Optional[str],
+    *,
+    authorized: bool,
+) -> Dict:
+    cats = [c for c in _json_list(obs.categories) if isinstance(c, str)]
+    terms = [t for t in _json_list(obs.matched_terms) if isinstance(t, dict)]
+    idents = []
+    for i in _json_list(ev.extracted_identifiers):
+        if not isinstance(i, dict) or not i.get("type") or not i.get("value"):
+            continue
+        t, v = str(i["type"]), str(i["value"])
+        norm = str(i.get("normalised") or v).lower()
+        idents.append({
+            "type": t,
+            "value": v if authorized else mask_identifier(t, v),
+            "normalised": norm if authorized else mask_identifier(t, norm),
+            "masked": not authorized,
+        })
+    seen_at = ev.message_timestamp or ev.first_seen_at or obs.classified_at
+    text = ev.raw_text or ev.caption_text
+    return {
+        # Negative id so a scan hit can never collide with a real alert id.
+        "id": -ev.id,
+        "source": "scan",
+        "evidence_message_id": ev.id,
+        "scan_job_id": obs.scan_job_id,
+        "risk_level": obs.risk_level,
+        "score": round(obs.score or 0.0, 4),
+        "categories": cats,
+        "legacy_categories": [],
+        "category_display": ", ".join(cats) if cats else "No current illegal-trade category",
+        "lifecycle_state": "active",
+        "evidence": {
+            "matched_terms": terms,
+            "ml_score": None,
+            "final_score": obs.score or 0.0,
+            "risk_tier": obs.severity_tier,
+            "scoring_version": obs.classifier_version,
+        },
+        "classification_state": (
+            "latest" if obs.classifier_version == settings.SCORING_VERSION else "legacy"
+        ),
+        "scoring_version": obs.classifier_version or "legacy",
+        "is_reviewed": ev.disposition is not None,
+        "reviewed_by": ev.disposition_by,
+        "disposition": ev.disposition,
+        "created_at": (obs.classified_at or seen_at).isoformat(),
+        "observation_count": 1,
+        "similar_channels_count": 0,
+        "shared_identifier_channels": [],
+        "message": {
+            "id": -ev.id,
+            "telegram_msg_id": ev.telegram_message_id,
+            "source": "scan",
+            "text": text if authorized else None,
+            "ocr_text": ev.ocr_text if authorized else None,
+            "raw_content_redacted": not authorized,
+            "evidence_hash": ev.evidence_hash,
+            "original_text_hash": ev.original_text_hash,
+            "media_hash": ev.media_hash,
+            "provenance_status": ev.provenance_status,
+            "provenance_note": provenance_note_for_status(ev.provenance_status),
+            "created_at": seen_at.isoformat(),
+            "channel_username": ev.channel_username,
+            "channel_title": channel_title,
+            "sender_username": None,
+            "has_media": bool(ev.media_path),
+            "media_path": ev.media_path if authorized else None,
+            "identifiers": idents,
+        },
+    }
+
+
+async def _scan_hit_stats(db: AsyncSession) -> Dict[str, Any]:
+    ids = _latest_flagged_obs_ids()
+    rows = (
+        await db.execute(
+            select(
+                EvidenceObservation.risk_level,
+                EvidenceObservation.categories,
+                EvidenceMessage.disposition,
+            )
+            .join(EvidenceMessage, EvidenceMessage.id == EvidenceObservation.evidence_message_id)
+            .where(EvidenceObservation.id.in_(ids))
+        )
+    ).all()
+    counts = {"HIGH": 0, "MEDIUM": 0}
+    unreviewed = 0
+    hist: Dict[str, int] = {}
+    for level, cats_raw, disposition in rows:
+        counts[level] = counts.get(level, 0) + 1
+        if disposition is None:
+            unreviewed += 1
+        for c in _json_list(cats_raw):
+            if isinstance(c, str) and c:
+                hist[c] = hist.get(c, 0) + 1
+    return {"counts": counts, "unreviewed": unreviewed, "categories": hist}
+
+
+@router.get("/scan-hits")
+async def list_scan_hits(
+    risk_level: Optional[str] = Query(None, description="HIGH | MEDIUM"),
+    sort_by: str = Query("score_desc", description="score_desc | score_asc | newest | oldest"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=500),
+    authorized: bool = Depends(is_caller_authorized),
+    db: AsyncSession = Depends(get_db),
+):
+    """MEDIUM/HIGH findings from channel scans, shaped like alerts."""
+    q = (
+        select(EvidenceObservation, EvidenceMessage, ChannelScanResult.channel_title)
+        .join(EvidenceMessage, EvidenceMessage.id == EvidenceObservation.evidence_message_id)
+        .outerjoin(
+            ChannelScanResult,
+            ChannelScanResult.id == EvidenceObservation.channel_scan_result_id,
+        )
+        .where(EvidenceObservation.id.in_(_latest_flagged_obs_ids()))
+    )
+    if risk_level:
+        q = q.where(EvidenceObservation.risk_level == risk_level.upper())
+    scan_order = {
+        "score_desc": (EvidenceObservation.score.desc(), EvidenceObservation.classified_at.desc()),
+        "score_asc": (EvidenceObservation.score.asc(), EvidenceObservation.classified_at.desc()),
+        "newest": (EvidenceObservation.classified_at.desc(), EvidenceObservation.id.desc()),
+        "oldest": (EvidenceObservation.classified_at.asc(), EvidenceObservation.id.asc()),
+    }.get(sort_by, (EvidenceObservation.score.desc(), EvidenceObservation.classified_at.desc()))
+    q = q.order_by(*scan_order)
+    rows = (await db.execute(q.offset(skip).limit(limit))).all()
+    return [
+        _serialise_scan_hit(obs, ev, title, authorized=authorized)
+        for obs, ev, title in rows
+    ]
+
+
 @router.get("/stats")
 async def alert_stats(
     include_historical: bool = Query(False),
+    include_scan: bool = Query(
+        False, description="Also count MEDIUM/HIGH findings from channel scans"
+    ),
     db: AsyncSession = Depends(get_db),
 ):
     counts = await get_alert_counts(db, include_historical=include_historical)
@@ -186,6 +371,20 @@ async def alert_stats(
             c = c.strip()
             if c:
                 hist[c] = hist.get(c, 0) + int(n)
+    if include_scan:
+        scan = await _scan_hit_stats(db)
+        sc = scan["counts"]
+        out["HIGH"] += sc.get("HIGH", 0)
+        out["MEDIUM"] += sc.get("MEDIUM", 0)
+        out["total"] += sc.get("HIGH", 0) + sc.get("MEDIUM", 0)
+        out["unreviewed"] += scan["unreviewed"]
+        out["scan"] = {
+            "HIGH": sc.get("HIGH", 0),
+            "MEDIUM": sc.get("MEDIUM", 0),
+            "unreviewed": scan["unreviewed"],
+        }
+        for c, n in scan["categories"].items():
+            hist[c] = hist.get(c, 0) + n
     out["top_categories"] = [
         {"category": k, "count": v}
         for k, v in sorted(hist.items(), key=lambda kv: -kv[1])[:8]
@@ -222,6 +421,7 @@ async def list_alerts(
     reviewed: Optional[bool] = Query(None),
     lifecycle_state: Optional[str] = Query(None, description="active | suppressed | resolved_by_reclassification | legacy"),
     include_historical: bool = Query(False),
+    sort_by: str = Query("score_desc", description="score_desc | score_asc | newest | oldest"),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     authorized: bool = Depends(is_caller_authorized),
@@ -235,6 +435,7 @@ async def list_alerts(
         limit=limit,
         lifecycle_state=lifecycle_state,
         include_historical=include_historical,
+        sort_by=sort_by,
     )
     out = []
     for a in alerts:

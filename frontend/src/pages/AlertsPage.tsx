@@ -40,6 +40,9 @@ export default function AlertsPage() {
   const [dispositionFilter, setDispositionFilter] = useState<string>("");
   const [categoryFilter, setCategoryFilter] = useState<string>(searchParams.get("category") ?? "");
   const [searchQuery, setSearchQuery] = useState<string>(searchParams.get("q") ?? "");
+  const [sortBy, setSortBy] = useState<"score_desc" | "score_asc" | "newest" | "oldest">(
+    "score_desc"
+  );
   const [groupDuplicates, setGroupDuplicates] = useState<boolean>(true);
   const [inspectChannel, setInspectChannel] = useState<string | null>(null);
 
@@ -70,7 +73,11 @@ export default function AlertsPage() {
       else setLoadingMore(true);
 
       try {
-        const params: Record<string, string | boolean | number> = { skip, limit: PAGE_SIZE };
+        const params: Record<string, string | boolean | number> = {
+          skip,
+          limit: PAGE_SIZE,
+          sort_by: sortBy,
+        };
         if (riskFilter) params.risk_level = riskFilter;
         if (reviewedFilter === "true") params.reviewed = true;
         if (reviewedFilter === "false") params.reviewed = false;
@@ -90,7 +97,7 @@ export default function AlertsPage() {
         setLoadingMore(false);
       }
     },
-    [riskFilter, reviewedFilter, lifecycleFilter]
+    [riskFilter, reviewedFilter, lifecycleFilter, sortBy]
   );
 
   useEffect(() => {
@@ -116,9 +123,30 @@ export default function AlertsPage() {
     return Array.from(seen).sort((a, b) => formatCategory(a).localeCompare(formatCategory(b)));
   }, [alerts]);
 
+  const compareAlerts = useCallback(
+    (a: Alert, b: Alert) => {
+      const scoreA = a.evidence?.risk_points ?? a.score * 30;
+      const scoreB = b.evidence?.risk_points ?? b.score * 30;
+      const timeA = new Date(a.created_at).getTime() || 0;
+      const timeB = new Date(b.created_at).getTime() || 0;
+      switch (sortBy) {
+        case "score_asc":
+          return scoreA !== scoreB ? scoreA - scoreB : timeB - timeA;
+        case "newest":
+          return timeB - timeA;
+        case "oldest":
+          return timeA - timeB;
+        case "score_desc":
+        default:
+          return scoreB !== scoreA ? scoreB - scoreA : timeB - timeA;
+      }
+    },
+    [sortBy]
+  );
+
   const displayedAlerts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return alerts.filter((a) => {
+    const filtered = alerts.filter((a) => {
       if (dispositionFilter === "__none__" && a.disposition != null) return false;
       if (
         dispositionFilter &&
@@ -146,12 +174,14 @@ export default function AlertsPage() {
       }
       return true;
     });
-  }, [alerts, dispositionFilter, categoryFilter, searchQuery]);
+    return [...filtered].sort(compareAlerts);
+  }, [alerts, dispositionFilter, categoryFilter, searchQuery, compareAlerts]);
 
-  const grouped = useMemo(
-    () => (groupDuplicates ? groupAlerts(displayedAlerts) : null),
-    [displayedAlerts, groupDuplicates]
-  );
+  const grouped = useMemo(() => {
+    if (!groupDuplicates) return null;
+    const groups = groupAlerts(displayedAlerts);
+    return [...groups].sort((g1, g2) => compareAlerts(g1.representative, g2.representative));
+  }, [displayedAlerts, groupDuplicates, compareAlerts]);
 
   const highCount = displayedAlerts.filter((a) => a.risk_level === "HIGH").length;
   const unreviewedCount = displayedAlerts.filter((a) => !a.is_reviewed).length;
@@ -162,7 +192,8 @@ export default function AlertsPage() {
       dispositionFilter ||
       categoryFilter ||
       searchQuery ||
-      lifecycleFilter !== "active"
+      lifecycleFilter !== "active" ||
+      sortBy !== "score_desc"
   );
 
   const clearAllFilters = () => {
@@ -170,6 +201,7 @@ export default function AlertsPage() {
     setReviewedFilter("");
     setLifecycleFilter("active");
     setDispositionFilter("");
+    setSortBy("score_desc");
     setSearchQuery("");
     updateCategory("");
   };
@@ -303,6 +335,20 @@ export default function AlertsPage() {
             <option value="active">Active Lifecycle</option>
             <option value="all">All Lifecycle</option>
             <option value="resolved">Resolved Only</option>
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) =>
+              setSortBy(e.target.value as "score_desc" | "score_asc" | "newest" | "oldest")
+            }
+            className="tm-select text-xs py-2 font-medium text-navy-900"
+            aria-label="Sort alerts"
+          >
+            <option value="score_desc">Sort: Highest Risk Score</option>
+            <option value="score_asc">Sort: Lowest Risk Score</option>
+            <option value="newest">Sort: Newest First</option>
+            <option value="oldest">Sort: Oldest First</option>
           </select>
         </div>
 

@@ -269,14 +269,22 @@ async def get_alerts_paginated(
     include_low: bool = False,
     lifecycle_state: Optional[str] = None,
     include_historical: bool = False,
+    sort_by: str = "score_desc",
 ) -> Sequence[Alert]:
+    sort_clauses = {
+        "score_desc": (Alert.score.desc(), Alert.created_at.desc()),
+        "score_asc": (Alert.score.asc(), Alert.created_at.desc()),
+        "newest": (Alert.created_at.desc(),),
+        "oldest": (Alert.created_at.asc(),),
+    }.get(sort_by, (Alert.score.desc(), Alert.created_at.desc()))
+
     q = (
         select(Alert)
         .options(
             selectinload(Alert.message).selectinload(Message.channel),
             selectinload(Alert.message).selectinload(Message.identifiers),
         )
-        .order_by(Alert.created_at.desc())
+        .order_by(*sort_clauses)
     )
     if lifecycle_state:
         q = q.where(Alert.lifecycle_state == lifecycle_state)
