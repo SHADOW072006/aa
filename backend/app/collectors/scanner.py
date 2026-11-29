@@ -196,6 +196,7 @@ async def _run_scan_job(
                     mode=mode,
                     deep=True,
                 )
+                await _bump_job(total_channels_found=1)
             except FloodWaitError as fwe:
                 logger.warning("FloodWait scanning @%s — sleeping %ds", slug, fwe.seconds)
                 await asyncio.sleep(fwe.seconds + 5)
@@ -229,6 +230,7 @@ async def _run_scan_job(
                                 mode=mode,
                                 deep=True,
                             )
+                            await _bump_job(total_channels_found=1)
                             await asyncio.sleep(SCAN_RATE_LIMIT_SECONDS)
                             continue
                     except FloodWaitError as fwe:
@@ -373,6 +375,7 @@ async def _scan_one_channel(
     already_monitored = existing_ch is not None and existing_ch.is_active
 
     scores: List[float] = []
+    flagged_scores: List[float] = []
     high_count = 0
     medium_count = 0
     category_counter: Counter = Counter()
@@ -432,6 +435,8 @@ async def _scan_one_channel(
 
             r = classify(combined_text)
             scores.append(r.score)
+            if r.is_flagged:
+                flagged_scores.append(r.score)
 
             if r.risk_level == "HIGH":
                 high_count += 1
@@ -532,6 +537,14 @@ async def _scan_one_channel(
     messages_scanned = len(scores)
     flagged_count = high_count + medium_count
     avg_score = round(sum(scores) / len(scores), 4) if scores else 0.0
+    # Label decisions use the flagged-message average: the mean over ALL
+    # messages dilutes on deep scans (mostly-benign chatter drags a
+    # trafficking channel's average toward 0), so channels with several
+    # HIGH intercepts still displayed LOW.
+    flagged_avg = (
+        round(sum(flagged_scores) / len(flagged_scores), 4)
+        if flagged_scores else avg_score
+    )
 
     # Determine channel-level risk and severity tier
     from app.classifiers.classifier import CRITICAL_CATEGORIES, HIGH_CATEGORIES, PETTY_CATEGORIES
@@ -548,24 +561,24 @@ async def _scan_one_channel(
         and all(c in PETTY_CATEGORIES for c in top_categories)
     )
 
-    if any(c in CRITICAL_CATEGORIES for c in top_categories) and avg_score >= _med_min:
+    if any(c in CRITICAL_CATEGORIES for c in top_categories) and flagged_avg >= _med_min:
         channel_severity = "CRITICAL"
         channel_risk = "HIGH"
     elif any(c in HIGH_CATEGORIES for c in top_categories):
         channel_severity = "HIGH"
-        if avg_score >= _high_min and high_count >= 2:
+        if flagged_avg >= _high_min and high_count >= 2:
             channel_risk = "HIGH"
-        elif avg_score >= _med_min and (high_count >= 1 or medium_count >= 3):
+        elif flagged_avg >= _med_min and (high_count >= 1 or medium_count >= 3):
             channel_risk = "MEDIUM"
         else:
             channel_risk = "LOW"
     elif _only_petty:
         channel_severity = "PETTY"
         channel_risk = "LOW"
-    elif avg_score >= _high_min and high_count >= 2:
+    elif flagged_avg >= _high_min and high_count >= 2:
         channel_severity = "MEDIUM"
         channel_risk = "HIGH"
-    elif avg_score >= _med_min and (high_count >= 1 or medium_count >= 3):
+    elif flagged_avg >= _med_min and (high_count >= 1 or medium_count >= 3):
         channel_severity = "MEDIUM"
         channel_risk = "MEDIUM"
     else:
