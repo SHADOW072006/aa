@@ -69,6 +69,21 @@
   border-radius: 0.75rem;
 }
 
+/* Indeterminate scanner sweep animation for active channel discovery */
+@keyframes tm-scan-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.tm-scan-sweep {
+  width: 40%;
+  animation: tm-scan-sweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 7px;

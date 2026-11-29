@@ -190,6 +190,7 @@ async def _run_scan_job(
                 logger.warning("Could not resolve @%s: %s", slug, exc)
                 continue
             try:
+                await _bump_job(total_channels_found=1)
                 await _scan_one_channel(
                     client, entity, slug, job_id,
                     seed_term=slug,
@@ -197,7 +198,6 @@ async def _run_scan_job(
                     mode=mode,
                     deep=True,
                 )
-                await _bump_job(total_channels_found=1)
             except FloodWaitError as fwe:
                 logger.warning("FloodWait scanning @%s — sleeping %ds", slug, fwe.seconds)
                 await asyncio.sleep(fwe.seconds + 5)
@@ -224,6 +224,7 @@ async def _run_scan_job(
                         )
                         if getattr(entity, "username", None):
                             seen_usernames.add(seed.lower())
+                            await _bump_job(total_channels_found=1)
                             await _scan_one_channel(
                                 client, entity, seed, job_id,
                                 seed_term=seed,
@@ -231,7 +232,6 @@ async def _run_scan_job(
                                 mode=mode,
                                 deep=True,
                             )
-                            await _bump_job(total_channels_found=1)
                             await asyncio.sleep(SCAN_RATE_LIMIT_SECONDS)
                             continue
                     except FloodWaitError as fwe:

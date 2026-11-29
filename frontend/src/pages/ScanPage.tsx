@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -7,8 +7,11 @@ import {
   Eye,
   FileDown,
   FolderOpen,
+  Info,
+  Loader2,
   Play,
   Plus,
+  Radio,
   ScanSearch,
   Search,
   Square,
@@ -35,6 +38,7 @@ import {
   formatCategory,
   formatDateTime,
   formatRelativeTime,
+  parseApiDate,
   stripChannelPrefix,
 } from "../utils/formatters";
 
@@ -51,7 +55,37 @@ const TIER_STYLE: Record<string, string> = {
   LOW: "bg-navy-50 text-navy-700 border-navy-200",
 };
 
-function ProgressBar({ value, max }: { value: number; max: number }) {
+function notifyScanStateChanged() {
+  window.dispatchEvent(new CustomEvent("tm:scan-state-changed"));
+}
+
+function formatElapsed(startIso?: string | null, nowMs?: number): string {
+  const start = parseApiDate(startIso);
+  if (!start) return "00:00";
+  const diffSec = Math.max(0, Math.floor(((nowMs ?? Date.now()) - start.getTime()) / 1000));
+  const hrs = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
+function ProgressBar({
+  value,
+  max,
+  indeterminate = false,
+}: {
+  value: number;
+  max: number;
+  indeterminate?: boolean;
+}) {
+  if (indeterminate) {
+    return (
+      <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden relative">
+        <div className="bg-navy-800 h-2 rounded-full tm-scan-sweep" />
+      </div>
+    );
+  }
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   return (
     <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
@@ -59,6 +93,237 @@ function ProgressBar({ value, max }: { value: number; max: number }) {
         className="bg-navy-800 h-2 rounded-full transition-all duration-300"
         style={{ width: `${pct}%` }}
       />
+    </div>
+  );
+}
+
+function ScanLoadingScreen({
+  job,
+  launching,
+  hasPartialResults,
+  elapsedMs,
+  pendingTargets,
+}: {
+  job: ScanJob | null;
+  launching: boolean;
+  hasPartialResults: boolean;
+  elapsedMs: number;
+  pendingTargets: string[];
+}) {
+  const found = job?.total_channels_found ?? 0;
+  const scanned = job?.total_channels_scanned ?? 0;
+  const analyzed = job?.total_messages_scanned ?? 0;
+  const flagged = job?.total_flagged ?? 0;
+  const targets = job?.seed_terms?.length ? job.seed_terms : pendingTargets;
+
+  const pct = found > 0 ? Math.min(100, Math.round((scanned / found) * 100)) : null;
+  const phaseBadge = launching
+    ? "INITIALIZING SCAN"
+    : job?.status === "pending"
+    ? "CONNECTING SESSION"
+    : found === 0
+    ? "DISCOVERING TARGETS"
+    : "DEEP-SCANNING CHANNELS";
+
+  const headline = launching
+    ? "Launching Channel Reconnaissance Job…"
+    : job?.status === "pending"
+    ? "Connecting Telegram Reconnaissance Session…"
+    : found === 0
+    ? "Resolving Target Channels & Discovery Hubs…"
+    : scanned === 0
+    ? `Found ${found} Channel${found !== 1 ? "s" : ""} — Deep-Scanning Posts & GPU OCR…`
+    : `Scanned ${scanned} of ${found} Channel${found !== 1 ? "s" : ""} — Live Intelligence Streaming`;
+
+  const description = launching
+    ? "Submitting targets to the background scanner queue. Other dashboard tabs and scan history remain ready."
+    : found === 0
+    ? "Checking explicit @handles / t.me links and searching public Telegram hubs across the active seed list."
+    : "Downloading recent public messages, running CUDA EasyOCR on posters, scoring narcotics/arms/mule indicators, and extracting contacts.";
+
+  const step1Done = !launching && (found > 0 || scanned > 0);
+  const step2Active = !launching && (found > 0 || analyzed > 0);
+  const step3Active = !launching && (analyzed > 0 || flagged > 0);
+
+  return (
+    <div className="space-y-4">
+      <div
+        className={`tm-card overflow-hidden border-navy-200/90 ${
+          hasPartialResults ? "p-4" : "p-6"
+        } bg-gradient-to-br from-white via-slate-50/70 to-navy-50/40`}
+        role="status"
+        aria-live="polite"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-4 min-w-0 flex-1">
+            {/* Non-blocking scoped radar spinner */}
+            <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
+              <span
+                className="absolute inset-0 rounded-full border-2 border-navy-200 border-t-navy-800 animate-spin"
+                aria-hidden="true"
+              />
+              <span
+                className="w-9 h-9 rounded-full bg-navy-900/5 border border-navy-200/80 text-navy-800 flex items-center justify-center animate-pulse"
+                aria-hidden="true"
+              >
+                <ScanSearch size={18} />
+              </span>
+            </div>
+
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-navy-900 text-white">
+                  <Radio size={10} className="animate-pulse" />
+                  {phaseBadge}
+                </span>
+                {job && (
+                  <span className="text-xs font-mono font-semibold text-navy-800 bg-navy-50 border border-navy-200 px-2 py-0.5 rounded-full tabular-nums">
+                    Elapsed {formatElapsed(job.started_at ?? job.created_at, elapsedMs)}
+                  </span>
+                )}
+                {pct !== null && (
+                  <span className="text-xs font-mono font-bold text-slate-700 tabular-nums">
+                    {pct}% complete
+                  </span>
+                )}
+              </div>
+
+              <h3 className="text-base font-semibold text-slate-900 leading-snug">{headline}</h3>
+              <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">{description}</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Determinate or sweeping radar progress bar */}
+        <div className="mt-4 space-y-1.5">
+          <ProgressBar
+            value={scanned}
+            max={Math.max(found, 1)}
+            indeterminate={launching || found === 0}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
+            <span>
+              {found > 0
+                ? `${scanned} / ${found} channels completed · ${analyzed.toLocaleString()} messages · ${flagged} flagged`
+                : `Resolving ${targets.length || "catalogue"} target${targets.length !== 1 ? "s" : ""}…`}
+            </span>
+            <span className="font-medium text-navy-800">Refreshing every 2.5s</span>
+          </div>
+        </div>
+
+        {/* 3-stage pipeline breakdown */}
+        {!hasPartialResults && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-4">
+            {[
+              {
+                step: "1. Discovery",
+                detail: step1Done
+                  ? `${found} channel${found !== 1 ? "s" : ""} queued`
+                  : "Resolving handles & seeds",
+                state: step1Done ? "done" : "active",
+              },
+              {
+                step: "2. Deep-Scan & OCR",
+                detail: step2Active
+                  ? `${scanned} scanned · ${analyzed.toLocaleString()} msgs`
+                  : "Waiting for target resolution",
+                state: step2Active ? "active" : "waiting",
+              },
+              {
+                step: "3. Threat Classification",
+                detail: step3Active
+                  ? `${flagged} flagged hit${flagged !== 1 ? "s" : ""} extracted`
+                  : "Scoring & entity linking",
+                state: step3Active ? "active" : "waiting",
+              },
+            ].map((item) => {
+              const cls =
+                item.state === "done"
+                  ? "bg-emerald-50/70 border-emerald-200 text-emerald-900"
+                  : item.state === "active"
+                  ? "bg-white border-navy-200 text-slate-900 shadow-sm"
+                  : "bg-slate-50/70 border-slate-200 text-slate-500";
+              return (
+                <div key={item.step} className={`rounded-xl border px-3.5 py-2.5 ${cls}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">{item.step}</span>
+                    {item.state === "done" ? (
+                      <Check size={13} className="text-emerald-600 shrink-0" />
+                    ) : item.state === "active" ? (
+                      <Loader2 size={13} className="text-navy-700 animate-spin shrink-0" />
+                    ) : (
+                      <span className="w-2 h-2 rounded-full bg-slate-300 shrink-0" />
+                    )}
+                  </div>
+                  <p className="text-[11px] opacity-80 mt-0.5 tabular-nums">{item.detail}</p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Queued target preview + non-blocking guidance */}
+        <div className="mt-4 pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+          {targets.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
+                Queue:
+              </span>
+              {targets.slice(0, 5).map((t) => (
+                <span
+                  key={t}
+                  className="text-[11px] font-mono bg-white border border-slate-200 text-slate-700 px-2 py-0.5 rounded-md max-w-[180px] truncate"
+                >
+                  {t}
+                </span>
+              ))}
+              {targets.length > 5 && (
+                <span className="text-[11px] text-slate-500 font-medium">
+                  +{targets.length - 5} more
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="text-[11px] font-mono text-slate-500">
+              Active discovery seed catalogue
+            </span>
+          )}
+
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+            <Info size={12} className="text-navy-700 shrink-0" />
+            Non-blocking scan — other tabs, targets &amp; job history remain active.
+          </span>
+        </div>
+      </div>
+
+      {/* Shimmer placeholders before the first channel result arrives */}
+      {!hasPartialResults && (
+        <div className="space-y-3" aria-hidden="true">
+          {[0, 1, 2].map((idx) => (
+            <div
+              key={idx}
+              className="tm-card px-4 py-3.5 flex items-center justify-between gap-4 animate-pulse"
+            >
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <div className="w-11 h-7 rounded-lg bg-slate-200/90 shrink-0" />
+                <div className="space-y-2 flex-1 max-w-md">
+                  <div className="flex items-center gap-2">
+                    <div className="h-3.5 w-36 rounded bg-slate-200" />
+                    <div className="h-3.5 w-14 rounded-full bg-slate-100" />
+                    <div className="h-3.5 w-16 rounded-full bg-slate-100" />
+                  </div>
+                  <div className="h-3 w-52 rounded bg-slate-100" />
+                </div>
+              </div>
+              <div className="hidden sm:flex items-center gap-2 shrink-0">
+                <div className="h-7 w-16 rounded-lg bg-slate-100" />
+                <div className="h-7 w-14 rounded-lg bg-slate-100" />
+                <div className="h-7 w-16 rounded-lg bg-slate-200/80" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -308,14 +573,17 @@ export default function ScanPage() {
   const [seedCountsByCategory, setSeedCountsByCategory] = useState<Record<string, number>>({});
   const [showSeeds, setShowSeeds] = useState(false);
   const [inspectUsername, setInspectUsername] = useState<string | null>(null);
+  const [elapsedMs, setElapsedMs] = useState(() => Date.now());
 
   const loadJobs = useCallback(async () => {
     try {
       const data = await fetchScanJobs();
       setJobs(data);
       if (data.length > 0 && !activeJob) {
-        setActiveJob(data[0]);
+        const live = data.find((j) => j.status === "running" || j.status === "pending");
+        setActiveJob(live ?? data[0]);
       }
+      notifyScanStateChanged();
     } catch {
       // ignore initial offline load
     }
@@ -331,36 +599,80 @@ export default function ScanPage() {
       .catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Poll active running job
+  const runningJobs = useMemo(
+    () => jobs.filter((j) => j.status === "running" || j.status === "pending"),
+    [jobs]
+  );
+  const hasAnyRunning = runningJobs.length > 0;
+  const isRunning = activeJob?.status === "running" || activeJob?.status === "pending";
+  const backgroundRunningJob = runningJobs.find((j) => j.id !== activeJob?.id) ?? null;
+
+  // Live 1-second timer tick only while viewing a running/launching scan
   useEffect(() => {
-    if (!activeJob || (activeJob.status !== "running" && activeJob.status !== "pending")) return;
-    const t = setInterval(async () => {
+    if (!isRunning && !scanning) return;
+    setElapsedMs(Date.now());
+    const t = setInterval(() => setElapsedMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [isRunning, scanning]);
+
+  // Poll ALL running/pending jobs + active job results so history & scanner never stall
+  useEffect(() => {
+    const idsToPoll = Array.from(
+      new Set([
+        ...runningJobs.map((j) => j.id),
+        ...(activeJob && (activeJob.status === "running" || activeJob.status === "pending")
+          ? [activeJob.id]
+          : []),
+      ])
+    );
+    if (idsToPoll.length === 0) return;
+
+    const pollTick = async () => {
       try {
-        const [updated, partialResults] = await Promise.all([
-          fetchScanJob(activeJob.id),
-          fetchScanResults(activeJob.id, {
+        const updatedJobs = await Promise.all(
+          idsToPoll.map((id) => fetchScanJob(id).catch(() => null))
+        );
+        const valid = updatedJobs.filter((j): j is ScanJob => j !== null);
+        if (valid.length === 0) return;
+
+        const byId = new Map(valid.map((j) => [j.id, j]));
+        setJobs((prev) => prev.map((j) => byId.get(j.id) ?? j));
+
+        if (activeJob && byId.has(activeJob.id)) {
+          const updatedActive = byId.get(activeJob.id)!;
+          setActiveJob(updatedActive);
+          const partialResults = await fetchScanResults(updatedActive.id, {
             risk_level: riskFilter || undefined,
             category: categoryFilter || undefined,
             search: searchQuery.trim() || undefined,
-          }).catch(() => [] as ChannelScanResult[]),
-        ]);
-        setActiveJob(updated);
-        setResults(partialResults);
-        setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
-        if (updated.status === "done" || updated.status === "failed" || updated.status === "interrupted") {
-          clearInterval(t);
+          }).catch(() => null);
+          if (partialResults) setResults(partialResults);
+        }
+
+        const anyFinishedNow = valid.some(
+          (j) => j.status === "done" || j.status === "failed" || j.status === "interrupted"
+        );
+        if (anyFinishedNow) {
+          notifyScanStateChanged();
           void fetchScanJobs().then(setJobs).catch(() => {});
         }
       } catch {
-        clearInterval(t);
+        // retry on next tick
       }
-    }, 2500);
-    return () => clearInterval(t);
-  }, [activeJob, riskFilter, categoryFilter, searchQuery]);
+    };
 
-  // Load results when active job or filters change
+    const t = setInterval(pollTick, 2500);
+    return () => clearInterval(t);
+  }, [runningJobs, activeJob, riskFilter, categoryFilter, searchQuery]);
+
+  // Load results whenever active job or filters change (including partial results on running/interrupted jobs)
   useEffect(() => {
-    if (!activeJob || activeJob.status !== "done") {
+    if (
+      !activeJob ||
+      (activeJob.status !== "done" &&
+        activeJob.status !== "running" &&
+        activeJob.status !== "interrupted")
+    ) {
       setResults([]);
       return;
     }
@@ -371,21 +683,27 @@ export default function ScanPage() {
     })
       .then(setResults)
       .catch(() => setResults([]));
-  }, [activeJob, riskFilter, categoryFilter, searchQuery]);
+  }, [activeJob?.id, activeJob?.status, riskFilter, categoryFilter, searchQuery]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const parsedTargetList = useMemo(
+    () =>
+      customSeeds
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [customSeeds]
+  );
 
   const handleStartScan = async () => {
     setScanning(true);
     setScanError(null);
+    setResults([]);
     try {
-      const seeds = customSeeds
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const resp = await runScan(seeds);
+      const resp = await runScan(parsedTargetList);
       const job = await fetchScanJob(resp.job_id);
       setActiveJob(job);
       setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
-      setResults([]);
+      notifyScanStateChanged();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { detail?: string } }; message?: string };
       setScanError(e?.response?.data?.detail ?? e?.message ?? "Failed to start channel scan.");
@@ -408,8 +726,6 @@ export default function ScanPage() {
     );
   };
 
-  const isRunning = activeJob?.status === "running" || activeJob?.status === "pending";
-
   const jobStatusStyle = (status: ScanJob["status"]) => {
     switch (status) {
       case "done":
@@ -424,6 +740,18 @@ export default function ScanPage() {
         return "bg-slate-100 text-slate-600 border-slate-200";
     }
   };
+
+  const hasStreamedChannels =
+    !scanning &&
+    activeJob !== null &&
+    (results.length > 0 || activeJob.total_channels_scanned > 0);
+
+  const showResultsList =
+    !scanning &&
+    activeJob !== null &&
+    (activeJob.status === "done" ||
+      activeJob.status === "interrupted" ||
+      (isRunning && hasStreamedChannels));
 
   return (
     <div className="p-6 max-w-7xl mx-auto">
@@ -442,7 +770,7 @@ export default function ScanPage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
-        {/* Left: Scan Launcher + Job History */}
+        {/* Left: Always-Interactive Scan Launcher + Job History */}
         <div className="lg:col-span-1 space-y-4">
           <div className="tm-card p-5 space-y-3.5">
             <div>
@@ -473,12 +801,19 @@ export default function ScanPage() {
             <button
               type="button"
               onClick={handleStartScan}
-              disabled={scanning || isRunning}
+              disabled={scanning}
               className="tm-btn-primary w-full py-2.5 text-sm"
             >
-              <Play size={14} />
-              {scanning ? "Starting Scan..." : isRunning ? "Scan Running..." : "Start Scan"}
+              {scanning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+              {scanning ? "Starting Scan..." : hasAnyRunning ? "Run New Scan" : "Start Scan"}
             </button>
+
+            {hasAnyRunning && !scanning && (
+              <p className="text-[11px] text-navy-800 bg-navy-50/80 border border-navy-200/80 rounded-lg px-2.5 py-1.5 leading-snug">
+                {runningJobs.length} background scan{runningJobs.length !== 1 ? "s" : ""} active. You
+                can inspect past jobs or queue another scan without blocking.
+              </p>
+            )}
 
             <button
               type="button"
@@ -507,56 +842,89 @@ export default function ScanPage() {
             )}
           </div>
 
-          {/* Scan Job History */}
+          {/* Scan Job History — stays unlocked while scans run */}
           <div className="tm-card p-4 space-y-3">
             <h3 className="tm-label">Recent Scan Jobs</h3>
             {jobs.length === 0 ? (
               <p className="text-xs text-slate-500">No scans executed yet.</p>
             ) : (
               <div className="space-y-2 max-h-[380px] overflow-y-auto pr-0.5">
-                {jobs.map((job) => (
-                  <button
-                    key={job.id}
-                    type="button"
-                    onClick={() => setActiveJob(job)}
-                    className={`w-full text-left p-3 rounded-xl border transition-colors ${
-                      activeJob?.id === job.id
-                        ? "bg-navy-50/70 border-navy-300 shadow-sm"
-                        : "bg-slate-50 border-slate-200 hover:bg-white"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-slate-900">
-                        Job #{job.id}
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${jobStatusStyle(
-                          job.status
-                        )}`}
-                      >
-                        {job.status}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 mt-1 tabular-nums">
-                      {job.total_channels_scanned} scanned · {job.total_flagged} flagged
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {formatRelativeTime(job.created_at)}
-                    </p>
-                  </button>
-                ))}
+                {jobs.map((job) => {
+                  const jobLive = job.status === "running" || job.status === "pending";
+                  return (
+                    <button
+                      key={job.id}
+                      type="button"
+                      onClick={() => setActiveJob(job)}
+                      className={`w-full text-left p-3 rounded-xl border transition-colors ${
+                        activeJob?.id === job.id
+                          ? "bg-navy-50/70 border-navy-300 shadow-sm"
+                          : "bg-slate-50 border-slate-200 hover:bg-white"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
+                          {jobLive && (
+                            <Loader2 size={11} className="text-navy-700 animate-spin shrink-0" />
+                          )}
+                          Job #{job.id}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${jobStatusStyle(
+                            job.status
+                          )}`}
+                        >
+                          {job.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1 tabular-nums">
+                        {job.total_channels_scanned} scanned · {job.total_flagged} flagged
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {formatRelativeTime(job.created_at)}
+                      </p>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
 
-        {/* Right: Active Job Progress + Discovered Channels + Evidence */}
+        {/* Right: Scoped Active Scanner Loading Screen / Results */}
         <div className="lg:col-span-3 space-y-5">
-          {activeJob && (
+          {backgroundRunningJob && !scanning && (
+            <div className="tm-card px-4 py-3 bg-navy-50/80 border-navy-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs text-navy-900">
+                <Loader2 size={14} className="animate-spin text-navy-700 shrink-0" />
+                <span>
+                  <strong>Scan Job #{backgroundRunningJob.id}</strong> is running in the background
+                  {" · "}
+                  <span className="tabular-nums">
+                    {backgroundRunningJob.total_channels_scanned} scanned,{" "}
+                    {backgroundRunningJob.total_flagged} flagged
+                  </span>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveJob(backgroundRunningJob)}
+                className="tm-btn-sm bg-white hover:bg-navy-100 border-navy-300 text-navy-900"
+              >
+                View Live Scanner
+              </button>
+            </div>
+          )}
+
+          {!scanning && activeJob && (
             <div className="tm-card p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <Clock size={16} className="text-navy-700" />
+                  {isRunning ? (
+                    <Loader2 size={16} className="text-navy-700 animate-spin" />
+                  ) : (
+                    <Clock size={16} className="text-navy-700" />
+                  )}
                   <h2 className="font-semibold text-base text-slate-900">
                     Scan Job #{activeJob.id}
                   </h2>
@@ -571,7 +939,8 @@ export default function ScanPage() {
 
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-slate-500">
-                    {activeJob.seed_terms.length} target{activeJob.seed_terms.length !== 1 ? "s" : ""}
+                    {activeJob.seed_terms.length} target
+                    {activeJob.seed_terms.length !== 1 ? "s" : ""}
                   </span>
                   {isRunning && (
                     <button
@@ -579,7 +948,10 @@ export default function ScanPage() {
                       onClick={async () => {
                         const cancelled = await cancelScanJob(activeJob.id);
                         setActiveJob(cancelled);
-                        setJobs((prev) => prev.map((j) => (j.id === cancelled.id ? cancelled : j)));
+                        setJobs((prev) =>
+                          prev.map((j) => (j.id === cancelled.id ? cancelled : j))
+                        );
+                        notifyScanStateChanged();
                       }}
                       className="tm-btn-sm bg-red-50 hover:bg-red-100 border-red-300 text-red-700"
                     >
@@ -615,13 +987,6 @@ export default function ScanPage() {
                 ))}
               </div>
 
-              {isRunning && (
-                <ProgressBar
-                  value={activeJob.total_channels_scanned}
-                  max={Math.max(activeJob.total_channels_found, 1)}
-                />
-              )}
-
               {activeJob.error && (
                 <div className="text-xs text-red-700 bg-red-50 border border-red-200 px-3.5 py-2.5 rounded-lg">
                   Error: {activeJob.error}
@@ -630,13 +995,30 @@ export default function ScanPage() {
             </div>
           )}
 
-          {activeJob?.status === "done" && (
+          {(scanning || isRunning) && (
+            <ScanLoadingScreen
+              job={scanning ? null : activeJob}
+              launching={scanning}
+              hasPartialResults={hasStreamedChannels}
+              elapsedMs={elapsedMs}
+              pendingTargets={parsedTargetList}
+            />
+          )}
+
+          {showResultsList && activeJob && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
+                <div className="flex items-center gap-2">
                   <h2 className="text-base font-semibold text-slate-900">
-                    Discovered Channels ({results.length})
+                    {isRunning
+                      ? `Discovered Channels So Far (${results.length})`
+                      : `Discovered Channels (${results.length})`}
                   </h2>
+                  {isRunning && (
+                    <span className="text-[11px] font-medium text-navy-700 bg-navy-50 border border-navy-200 px-2 py-0.5 rounded-full">
+                      Updating Live
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -698,13 +1080,15 @@ export default function ScanPage() {
                 </div>
               )}
 
-              <div className="pt-2">
-                <ScanEvidencePanel scanJobId={activeJob.id} />
-              </div>
+              {(activeJob.status === "done" || activeJob.status === "interrupted") && (
+                <div className="pt-2">
+                  <ScanEvidencePanel scanJobId={activeJob.id} />
+                </div>
+              )}
             </div>
           )}
 
-          {!activeJob && (
+          {!scanning && !activeJob && (
             <div className="tm-card p-6 space-y-5">
               <div className="flex items-start gap-3.5">
                 <div className="w-10 h-10 rounded-xl bg-navy-900 text-white flex items-center justify-center shrink-0">

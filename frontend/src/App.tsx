@@ -14,10 +14,11 @@ import {
   Menu,
   X,
   Briefcase,
+  Loader2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import BrandEmblem from "./components/BrandEmblem";
-import { fetchAlertStats } from "./api/client";
+import { fetchAlertStats, fetchScanJobs } from "./api/client";
 import DashboardPage from "./pages/DashboardPage";
 import AlertsPage from "./pages/AlertsPage";
 import GraphPage from "./pages/GraphPage";
@@ -32,7 +33,7 @@ interface NavItem {
   label: string;
   hint: string;
   icon: LucideIcon;
-  badge?: "unreviewed";
+  badge?: "unreviewed" | "scan_running";
 }
 
 const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
@@ -48,7 +49,7 @@ const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
   {
     title: "Collection",
     items: [
-      { to: "/scan", label: "Channel Scanner", hint: "Discover and deep-scan public channels", icon: ScanSearch },
+      { to: "/scan", label: "Channel Scanner", hint: "Discover and deep-scan public channels", icon: ScanSearch, badge: "scan_running" },
       { to: "/seeds", label: "Search Seeds", hint: "Search keywords & performance", icon: Sprout },
       { to: "/import", label: "Data Import", hint: "Validate & upload CSV / JSON datasets", icon: Upload },
     ],
@@ -176,10 +177,12 @@ function TopBar({
 
 function SidebarContent({
   unreviewed,
+  activeScanCount,
   expanded,
   onNavigate,
 }: {
   unreviewed: number | null;
+  activeScanCount: number;
   expanded: boolean;
   onNavigate?: () => void;
 }) {
@@ -262,6 +265,12 @@ function SidebarContent({
                           aria-label={`${unreviewed} unreviewed alerts`}
                         />
                       ) : null}
+                      {!expanded && badge === "scan_running" && activeScanCount > 0 ? (
+                        <span
+                          className="absolute top-2 left-[32px] w-2 h-2 rounded-full bg-sky-400 animate-ping"
+                          aria-label={`${activeScanCount} background scan active`}
+                        />
+                      ) : null}
                       <span
                         className={`flex-1 truncate transition-opacity duration-150 ${
                           expanded ? "opacity-100" : "opacity-0 pointer-events-none"
@@ -276,6 +285,18 @@ function SidebarContent({
                           }`}
                         >
                           {unreviewed}
+                        </span>
+                      ) : null}
+                      {expanded && badge === "scan_running" && activeScanCount > 0 ? (
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-full shrink-0 ${
+                            isActive
+                              ? "bg-navy-800 text-white"
+                              : "bg-sky-500/20 text-sky-200 border border-sky-400/40"
+                          }`}
+                        >
+                          <Loader2 size={10} className="animate-spin" />
+                          Scan
                         </span>
                       ) : null}
                     </>
@@ -312,6 +333,7 @@ function SidebarContent({
 export default function App() {
   const [online, setOnline] = useState<boolean | null>(null);
   const [unreviewed, setUnreviewed] = useState<number | null>(null);
+  const [activeScanCount, setActiveScanCount] = useState(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarFocused, setSidebarFocused] = useState(false);
@@ -324,17 +346,33 @@ export default function App() {
   }, [location.pathname]);
 
   useEffect(() => {
-    const ping = () =>
+    const refreshScanCount = () =>
+      fetchScanJobs(0, 5)
+        .then((jobs) => {
+          setActiveScanCount(
+            jobs.filter((j) => j.status === "running" || j.status === "pending").length
+          );
+        })
+        .catch(() => {});
+
+    const ping = () => {
       fetchAlertStats()
         .then((s) => {
           setOnline(true);
           setUnreviewed(s.unreviewed ?? null);
         })
         .catch(() => setOnline(false));
+      void refreshScanCount();
+    };
+
     ping();
-    const t = setInterval(ping, 30_000);
-    return () => clearInterval(t);
-  }, []);
+    window.addEventListener("tm:scan-state-changed", refreshScanCount);
+    const t = setInterval(ping, activeScanCount > 0 ? 8_000 : 30_000);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("tm:scan-state-changed", refreshScanCount);
+    };
+  }, [activeScanCount]);
 
   return (
     <div className="h-screen flex overflow-hidden bg-[#f4f6fa]">
@@ -357,7 +395,11 @@ export default function App() {
         }`}
         aria-label="Primary Sidebar Navigation"
       >
-        <SidebarContent unreviewed={unreviewed} expanded={desktopExpanded} />
+        <SidebarContent
+          unreviewed={unreviewed}
+          activeScanCount={activeScanCount}
+          expanded={desktopExpanded}
+        />
       </aside>
 
       {/* Mobile Drawer Sidebar */}
@@ -372,6 +414,7 @@ export default function App() {
           >
             <SidebarContent
               unreviewed={unreviewed}
+              activeScanCount={activeScanCount}
               expanded={true}
               onNavigate={() => setMobileNavOpen(false)}
             />
