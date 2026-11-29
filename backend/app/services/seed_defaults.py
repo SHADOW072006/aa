@@ -17,7 +17,136 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List
 
-CATALOGUE_VERSION = "2026.11.v1"
+CATALOGUE_VERSION = "2026.11.v2"
+
+# 1. DRUGS — Main Root Terms (English, Hinglish, Hindi)
+DRUGS_MAIN: Dict[str, List[str]] = {
+    "en": [
+        "ganja", "marijuana", "weed", "cannabis", "hashish", "hash", "opium",
+        "heroin", "brown sugar", "smack", "cocaine", "coke", "crack cocaine",
+        "mdma", "molly", "ecstasy", "crystal meth", "methamphetamine", "ice drug",
+        "lsd", "lsd blotter", "acid tabs", "mephedrone", "meow meow", "md drug",
+        "ketamine", "amphetamine", "fentanyl", "morphine", "codeine",
+        "codeine syrup", "phensedyl", "corex syrup", "tramadol", "alprazolam",
+        "nitrazepam", "hydroponic weed", "og kush", "magic mushrooms", "psilocybin",
+        "poppy husk", "poppy straw", "narcotics", "contraband",
+    ],
+    "hinglish": [
+        "ganja", "charas", "afeem", "chitta", "smack", "sulfa", "bhang goli",
+        "doda post", "bhukki", "malana cream", "kasol cream", "maal", "green maal",
+        "white powder", "nasha goli", "nashe ki dawai", "cough syrup", "md maal",
+        "ice nasha", "heroin chitta", "brown sugar",
+    ],
+    "hi": [
+        "गांजा", "चरस", "अफीम", "चिट्टा", "स्मैक", "हेरोइन", "कोकीन", "डोडा पोस्त",
+        "भुक्की", "सुल्फा", "भांग गोली", "नशीली गोलियां", "नशीला सिरप", "नशीला पदार्थ",
+        "एमडीएमए", "क्रिस्टल मेथ", "मलाना क्रीम",
+    ],
+}
+
+# 2. ARMS — Main Root Terms (English, Hinglish, Hindi)
+ARMS_MAIN: Dict[str, List[str]] = {
+    "en": [
+        "illegal pistol", "country made pistol", "handgun", "revolver",
+        "9mm pistol", "32 bore pistol", "315 bore pistol", "30 bore pistol",
+        "12 bore gun", "shotgun", "glock pistol", "beretta pistol",
+        "mauser pistol", "colt revolver", "ak47", "ak 47 rifle", "assault rifle",
+        "carbine", "submachine gun", "live bullets", "live cartridges",
+        "ammunition", "ammo", "9mm bullets", "32 bore bullets", "315 bore bullets",
+        "gun silencer", "suppressor", "gun barrel", "magazine", "blank gun",
+        "converted pistol", "unlicensed firearm", "illegal weapon", "firearms",
+    ],
+    "hinglish": [
+        "desi katta", "katta", "tamancha", "315 bore katta", "32 bore pistol",
+        "desi pistol", "desi revolver", "kartoos", "zinda kartoos", "goli",
+        "bandook", "dunali", "raifle", "ak47", "mauser", "desi saman",
+        "khilona 315", "iron toy", "hathiyar", "avaidh hathiyar",
+    ],
+    "hi": [
+        "देसी कट्टा", "कट्टा", "तमंचा", "315 बोर कट्टा", "32 बोर पिस्तौल",
+        "पिस्तौल", "रिवॉल्वर", "बंदूक", "दुनाली", "राइफल", "माउजर",
+        "कारतूस", "जिंदा कारतूस", "गोली", "अवैध हथियार", "हथियार", "साइलेंसर",
+    ],
+}
+
+# 3. BANK ACCOUNTS & ATM CARDS FOR SALE — Main Root Terms (English, Hinglish, Hindi)
+BANK_CARDS_MAIN: Dict[str, List[str]] = {
+    "en": [
+        "mule bank account", "mule account", "bank account", "saving account",
+        "current account", "corporate account", "company current account",
+        "merchant account", "merchant upi", "upi account", "payin payout account",
+        "gateway account", "kyc bank kit", "full kyc account", "bank kit",
+        "netbanking kit", "passbook cheque kit", "gaming fund account",
+        "usdt cashout account", "atm card", "debit card", "credit card",
+        "cloned atm card", "cloned credit card", "cloned debit card",
+        "skimmed atm card", "atm card with pin", "debit card with pin",
+        "rupay debit card", "visa debit card", "mastercard debit",
+        "credit card cvv", "cc cvv", "cc dump", "track2 dump", "fullz",
+        "non vbv bin", "bank logs", "atm skimmer", "card skimmer", "msr605",
+    ],
+    "hinglish": [
+        "mule account", "bank account", "saving account", "current account",
+        "khata", "bank khata", "company account", "corporate khata",
+        "gaming fund account", "stock fund account", "merchant upi",
+        "netbanking kit", "bank kit", "atm card", "debit card", "credit card",
+        "cloned atm", "atm pin", "atm kit", "card cvv",
+    ],
+    "hi": [
+        "म्यूल अकाउंट", "बैंक खाता", "बैंक अकाउंट", "सेविंग अकाउंट", "करंट अकाउंट",
+        "चालू खाता", "कंपनी अकाउंट", "मर्चेंट यूपीआई", "गेमिंग फंड खाता",
+        "बैंक किट", "नेटबैंकिंग किट", "एटीएम कार्ड", "डेबिट कार्ड", "क्रेडिट कार्ड",
+        "क्लोन एटीएम कार्ड", "एटीएम पिन", "सीवीवी डेटा",
+    ],
+}
+
+# Transactional Main Action Modifiers (Language-Locked)
+ACTIONS: Dict[str, List[str]] = {
+    "en": [
+        "sale", "for sale", "buy", "sell", "available", "supply", "supplier",
+        "dealer", "delivery", "home delivery", "cod", "cash on delivery",
+        "bulk", "wholesale", "shop", "store", "market", "bazaar",
+        "on rent", "for rent", "rent", "wanted", "needed", "required",
+        "commission", "kit", "with pin", "cashout", "direct deal",
+        "telegram", "group", "channel", "india", "all india",
+        "delhi", "mumbai", "jaipur", "bangalore", "hyderabad", "pune", "kolkata",
+    ],
+    "hinglish": [
+        "sale", "for sale", "buy", "sell", "available", "available hai",
+        "supply", "dealer", "delivery", "home delivery", "cash on delivery",
+        "bulk", "bulk me", "sasta", "saste me", "chahiye", "urgent chahiye",
+        "kiraye par", "kiraye par chahiye", "rent par", "commission",
+        "commission par", "kit", "pin ke sath", "bina kyc", "direct deal",
+        "group", "channel", "india", "all india", "delhi", "mumbai", "jaipur",
+    ],
+    "hi": [
+        "बिकाऊ", "बिकाऊ है", "खरीदें", "बेचना है", "उपलब्ध", "उपलब्ध है",
+        "सप्लाई", "डीलर", "डिलीवरी", "होम डिलीवरी", "कैश ऑन डिलीवरी",
+        "थोक", "थोक में", "सस्ता", "चाहिए", "तुरंत चाहिए",
+        "किराए पर", "किराए पर चाहिए", "कमीशन", "कमीशन पर", "किट",
+        "पिन के साथ", "बिना केवाईसी", "ग्रुप", "चैनल", "भारत", "ऑल इंडिया",
+        "दिल्ली", "मुंबई", "जयपुर",
+    ],
+}
+
+
+def build_language_locked_queries(
+    roots_by_lang: Dict[str, List[str]],
+    actions_by_lang: Dict[str, List[str]] = ACTIONS,
+) -> Dict[str, List[str]]:
+    """Build language-locked ``root + action`` query phrases (en->en, hinglish->hinglish, hi->hi)."""
+    out: Dict[str, List[str]] = {}
+    for lang, roots in roots_by_lang.items():
+        mods = actions_by_lang.get(lang, [])
+        queries: List[str] = []
+        seen = set()
+        for root in roots:
+            for mod in mods:
+                phrase = f"{root} {mod}".strip()
+                if phrase not in seen:
+                    seen.add(phrase)
+                    queries.append(phrase)
+        out[lang] = queries
+    return out
 
 ILLEGAL_TRADE_CATEGORIES = (
     "drugs",
@@ -44,6 +173,17 @@ DEFAULT_SEED_CATALOGUE: List[Dict[str, Any]] = [
     {"seed_text": "stealth shipping narcotics", "threat_category": "drugs", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "discovery", "status": "active", "rationale": "Broad illicit narcotics shipping discovery"},
     {"seed_text": "गांजा चरस सप्लाई", "threat_category": "drugs", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari cannabis supply phrasing"},
     {"seed_text": "अफीम स्मैक उपलब्ध", "threat_category": "drugs", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari opioid/heroin availability"},
+    {"seed_text": "mephedrone meow meow sale", "threat_category": "drugs", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Synthetic cathinone / meow meow supply"},
+    {"seed_text": "fentanyl morphine delivery", "threat_category": "drugs", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Synthetic opioid supply phrasing"},
+    {"seed_text": "codeine phensedyl syrup wholesale", "threat_category": "drugs", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Prescription codeine syrup bulk supply"},
+    {"seed_text": "alprazolam nitrazepam tablets available", "threat_category": "drugs", "language_region": "en", "intent_type": "sale_or_supply", "priority": 2, "seed_role": "indicator", "status": "active", "rationale": "Illicit benzodiazepine supply phrasing"},
+    {"seed_text": "hydroponic weed og kush india", "threat_category": "drugs", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "High-potency cannabis strain supply"},
+    {"seed_text": "malana cream kasol home delivery", "threat_category": "drugs", "language_region": "hinglish", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Regional charas strain home delivery"},
+    {"seed_text": "doda post bhukki sulfa chahiye", "threat_category": "drugs", "language_region": "hinglish", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Hinglish poppy husk and resin demand"},
+    {"seed_text": "nasha goli nashe ki dawai sasta", "threat_category": "drugs", "language_region": "hinglish", "intent_type": "sale_or_supply", "priority": 2, "seed_role": "indicator", "status": "active", "rationale": "Hinglish intoxicant tablet supply"},
+    {"seed_text": "डोडा पोस्त भुक्की सप्लाई", "threat_category": "drugs", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari poppy husk supply"},
+    {"seed_text": "एमडीएमए क्रिस्टल मेथ डिलीवरी", "threat_category": "drugs", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari synthetic stimulant delivery"},
+    {"seed_text": "नशीली गोलियां नशीला सिरप उपलब्ध", "threat_category": "drugs", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari intoxicant pills and syrup"},
 
     # ── 2. Arms (10 seeds) ────────────────────────────────────────────────────
     {"seed_text": "desi katta pistol sale", "threat_category": "arms", "language_region": "hinglish", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Country-made firearm sale"},
@@ -56,6 +196,13 @@ DEFAULT_SEED_CATALOGUE: List[Dict[str, Any]] = [
     {"seed_text": "unlicensed firearm dealer", "threat_category": "arms", "language_region": "en", "intent_type": "sale_or_supply", "priority": 2, "seed_role": "discovery", "status": "active", "rationale": "Broad illicit arms dealer discovery"},
     {"seed_text": "देसी कट्टा पिस्तौल बिकाऊ", "threat_category": "arms", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari firearm for sale"},
     {"seed_text": "अवैध हथियार कारतूस", "threat_category": "arms", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari illegal weapons and cartridges"},
+    {"seed_text": "32 bore pistol 315 bore sale", "threat_category": "arms", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Calibre-specific illegal handgun sale"},
+    {"seed_text": "mauser beretta shotgun buy", "threat_category": "arms", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Imported pistol/shotgun acquisition"},
+    {"seed_text": "gun silencer suppressor cod", "threat_category": "arms", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Restricted firearm suppressor delivery"},
+    {"seed_text": "desi pistol dunali zinda kartoos", "threat_category": "arms", "language_region": "hinglish", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Hinglish country-made firearm and live ammo"},
+    {"seed_text": "avaidh hathiyar bandook home delivery", "threat_category": "arms", "language_region": "hinglish", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Hinglish illicit weapon delivery"},
+    {"seed_text": "315 बोर कट्टा 32 बोर पिस्तौल बिकाऊ", "threat_category": "arms", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari calibre-specific katta/pistol sale"},
+    {"seed_text": "माउजर राइफल जिंदा कारतूस चाहिए", "threat_category": "arms", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari rifle and live cartridge demand"},
 
     # ── 3. Fake Documents (10 seeds) ──────────────────────────────────────────
     {"seed_text": "fake aadhaar card maker", "threat_category": "fake_documents", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Forged national ID card creation"},
@@ -80,6 +227,11 @@ DEFAULT_SEED_CATALOGUE: List[Dict[str, Any]] = [
     {"seed_text": "merchant upi account rent", "threat_category": "mule_accounts", "language_region": "en", "intent_type": "rental_or_recruitment", "priority": 1, "seed_role": "discovery", "status": "active", "rationale": "Merchant payment mule recruitment"},
     {"seed_text": "बैंक खाता किराए पर", "threat_category": "mule_accounts", "language_region": "hi", "intent_type": "rental_or_recruitment", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari bank account rental"},
     {"seed_text": "म्यूल अकाउंट कमीशन", "threat_category": "mule_accounts", "language_region": "hi", "intent_type": "rental_or_recruitment", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari mule account recruitment"},
+    {"seed_text": "payin payout gateway account rent", "threat_category": "mule_accounts", "language_region": "en", "intent_type": "rental_or_recruitment", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Payment gateway/payin mule recruitment"},
+    {"seed_text": "usdt cashout gaming fund account", "threat_category": "mule_accounts", "language_region": "en", "intent_type": "rental_or_recruitment", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Gaming/USDT laundering account demand"},
+    {"seed_text": "corporate khata commission par", "threat_category": "mule_accounts", "language_region": "hinglish", "intent_type": "rental_or_recruitment", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Hinglish corporate mule account commission"},
+    {"seed_text": "गेमिंग फंड खाता किराए पर", "threat_category": "mule_accounts", "language_region": "hi", "intent_type": "rental_or_recruitment", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari gaming fund mule account rental"},
+    {"seed_text": "नेटबैंकिंग किट बिना केवाईसी उपलब्ध", "threat_category": "mule_accounts", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari no-KYC netbanking kit supply"},
 
     # ── 5. Cards (10 seeds) ───────────────────────────────────────────────────
     {"seed_text": "atm debit card sale", "threat_category": "cards", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Physical ATM/debit card sale"},
@@ -92,6 +244,10 @@ DEFAULT_SEED_CATALOGUE: List[Dict[str, Any]] = [
     {"seed_text": "debit card pin available", "threat_category": "cards", "language_region": "en", "intent_type": "sale_or_supply", "priority": 2, "seed_role": "discovery", "status": "active", "rationale": "Broad debit card + PIN discovery"},
     {"seed_text": "एटीएम डेबिट कार्ड बिकाऊ", "threat_category": "cards", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari ATM/debit card for sale"},
     {"seed_text": "क्रेडिट कार्ड सीवीवी डेटा", "threat_category": "cards", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari stolen card CVV data"},
+    {"seed_text": "atm skimmer msr605 card skimmer sale", "threat_category": "cards", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Hardware ATM skimming equipment sale"},
+    {"seed_text": "bank logs debit card with pin", "threat_category": "cards", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Stolen bank logs and PIN-enabled debit cards"},
+    {"seed_text": "cloned atm pin ke sath available hai", "threat_category": "cards", "language_region": "hinglish", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Hinglish cloned ATM card + PIN offer"},
+    {"seed_text": "क्लोन एटीएम कार्ड पिन के साथ बिकाऊ", "threat_category": "cards", "language_region": "hi", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Devanagari cloned ATM card + PIN for sale"},
 
     # ── 6. SIM Cards (10 seeds) ───────────────────────────────────────────────
     {"seed_text": "pre activated sim card sale", "threat_category": "sim_cards", "language_region": "en", "intent_type": "sale_or_supply", "priority": 1, "seed_role": "indicator", "status": "active", "rationale": "Pre-activated KYC-bypassed SIM sale"},

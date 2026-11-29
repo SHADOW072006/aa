@@ -776,6 +776,242 @@
     "congratulations": {
       "category": "phishing_kit",
       "weight": 0.6
+    },
+    "mule bank account": {
+      "category": "mule_recruitment",
+      "weight": 0.98
+    },
+    "bank account": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "saving account": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "current account": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "company current account": {
+      "category": "account_sale",
+      "weight": 0.88
+    },
+    "merchant account": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "merchant upi": {
+      "category": "account_sale",
+      "weight": 0.75
+    },
+    "upi account": {
+      "category": "account_sale",
+      "weight": 0.75
+    },
+    "payin payout account": {
+      "category": "mule_recruitment",
+      "weight": 0.95
+    },
+    "gateway account": {
+      "category": "mule_recruitment",
+      "weight": 0.9
+    },
+    "kyc bank kit": {
+      "category": "account_sale",
+      "weight": 0.98
+    },
+    "full kyc account": {
+      "category": "account_sale",
+      "weight": 0.95
+    },
+    "bank kit": {
+      "category": "account_sale",
+      "weight": 0.78
+    },
+    "passbook cheque kit": {
+      "category": "account_sale",
+      "weight": 0.95
+    },
+    "gaming fund account": {
+      "category": "mule_recruitment",
+      "weight": 0.95
+    },
+    "usdt cashout account": {
+      "category": "mule_recruitment",
+      "weight": 0.98
+    },
+    "cloned atm card": {
+      "category": "card_sale",
+      "weight": 0.98
+    },
+    "cloned credit card": {
+      "category": "card_sale",
+      "weight": 0.98
+    },
+    "cloned debit card": {
+      "category": "card_sale",
+      "weight": 0.98
+    },
+    "skimmed atm card": {
+      "category": "card_sale",
+      "weight": 0.98
+    },
+    "debit card with pin": {
+      "category": "card_sale",
+      "weight": 0.95
+    },
+    "rupay debit card": {
+      "category": "card_sale",
+      "weight": 0.72
+    },
+    "visa debit card": {
+      "category": "card_sale",
+      "weight": 0.72
+    },
+    "mastercard debit": {
+      "category": "card_sale",
+      "weight": 0.72
+    },
+    "credit card cvv": {
+      "category": "carding",
+      "weight": 0.95
+    },
+    "cc cvv": {
+      "category": "carding",
+      "weight": 0.95
+    },
+    "cc dump": {
+      "category": "cc_dump",
+      "weight": 0.98
+    },
+    "track2 dump": {
+      "category": "cc_dump",
+      "weight": 0.98
+    },
+    "fullz": {
+      "category": "carding",
+      "weight": 0.95
+    },
+    "non vbv bin": {
+      "category": "carding",
+      "weight": 0.95
+    },
+    "bank logs": {
+      "category": "account_sale",
+      "weight": 0.95
+    },
+    "atm skimmer": {
+      "category": "carding",
+      "weight": 0.95
+    },
+    "card skimmer": {
+      "category": "carding",
+      "weight": 0.95
+    },
+    "msr605": {
+      "category": "carding",
+      "weight": 0.95
+    },
+    "khata": {
+      "category": "account_sale",
+      "weight": 0.7
+    },
+    "bank khata": {
+      "category": "account_sale",
+      "weight": 0.75
+    },
+    "company account": {
+      "category": "account_sale",
+      "weight": 0.75
+    },
+    "corporate khata": {
+      "category": "mule_recruitment",
+      "weight": 0.9
+    },
+    "stock fund account": {
+      "category": "mule_recruitment",
+      "weight": 0.92
+    },
+    "cloned atm": {
+      "category": "card_sale",
+      "weight": 0.98
+    },
+    "atm pin": {
+      "category": "card_sale",
+      "weight": 0.72
+    },
+    "card cvv": {
+      "category": "carding",
+      "weight": 0.95
+    },
+    "म्यूल अकाउंट": {
+      "category": "mule_recruitment",
+      "weight": 0.98
+    },
+    "बैंक खाता": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "बैंक अकाउंट": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "सेविंग अकाउंट": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "करंट अकाउंट": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "चालू खाता": {
+      "category": "account_sale",
+      "weight": 0.72
+    },
+    "कंपनी अकाउंट": {
+      "category": "account_sale",
+      "weight": 0.75
+    },
+    "मर्चेंट यूपीआई": {
+      "category": "account_sale",
+      "weight": 0.85
+    },
+    "गेमिंग फंड खाता": {
+      "category": "mule_recruitment",
+      "weight": 0.95
+    },
+    "बैंक किट": {
+      "category": "account_sale",
+      "weight": 0.95
+    },
+    "नेटबैंकिंग किट": {
+      "category": "netbanking_sale",
+      "weight": 0.95
+    },
+    "एटीएम कार्ड": {
+      "category": "card_sale",
+      "weight": 0.72
+    },
+    "डेबिट कार्ड": {
+      "category": "card_sale",
+      "weight": 0.72
+    },
+    "क्रेडिट कार्ड": {
+      "category": "card_sale",
+      "weight": 0.72
+    },
+    "क्लोन एटीएम कार्ड": {
+      "category": "card_sale",
+      "weight": 0.98
+    },
+    "एटीएम पिन": {
+      "category": "card_sale",
+      "weight": 0.72
+    },
+    "सीवीवी डेटा": {
+      "category": "carding",
+      "weight": 0.95
     }
   },
   "emojis": {

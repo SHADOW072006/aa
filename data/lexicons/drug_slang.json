@@ -1,160 +1,811 @@
 {
   "_comment": "Slang lexicon for drug-related advertisements. Each entry maps a term to its category and weight (0-1). Weights reflect signal strength; compound phrases score higher. Update regularly.",
   "terms": {
-    "heroin": {"category": "heroin", "weight": 0.95},
-    "smack": {"category": "heroin", "weight": 0.85},
-    "horse": {"category": "heroin", "weight": 0.70},
-    "brown sugar": {"category": "heroin", "weight": 0.90},
-    "brown": {"category": "heroin", "weight": 0.55},
-    "black tar": {"category": "heroin", "weight": 0.95},
-    "dope": {"category": "heroin", "weight": 0.65},
-    "junk": {"category": "heroin", "weight": 0.65},
-    "cocaine": {"category": "cocaine", "weight": 0.95},
-    "snow": {"category": "cocaine", "weight": 0.80},
-    "coke": {"category": "cocaine", "weight": 0.80},
-    "blow": {"category": "cocaine", "weight": 0.75},
-    "white": {"category": "cocaine", "weight": 0.55},
-    "nose candy": {"category": "cocaine", "weight": 0.90},
-    "charlie": {"category": "cocaine", "weight": 0.75},
-    "yayo": {"category": "cocaine", "weight": 0.85},
-    "crack": {"category": "crack_cocaine", "weight": 0.85},
-    "rock": {"category": "crack_cocaine", "weight": 0.65},
-    "freebase": {"category": "crack_cocaine", "weight": 0.90},
-    "methamphetamine": {"category": "methamphetamine", "weight": 0.95},
-    "meth": {"category": "methamphetamine", "weight": 0.90},
-    "crystal": {"category": "methamphetamine", "weight": 0.70},
-    "ice": {"category": "methamphetamine", "weight": 0.75},
-    "glass": {"category": "methamphetamine", "weight": 0.70},
-    "tina": {"category": "methamphetamine", "weight": 0.85},
-    "crank": {"category": "methamphetamine", "weight": 0.80},
-    "speed": {"category": "methamphetamine", "weight": 0.65},
-    "tweak": {"category": "methamphetamine", "weight": 0.80},
-    "mdma": {"category": "mdma", "weight": 0.90},
-    "ecstasy": {"category": "mdma", "weight": 0.90},
-    "molly": {"category": "mdma", "weight": 0.85},
-    "xtc": {"category": "mdma", "weight": 0.90},
-    "pingers": {"category": "mdma", "weight": 0.85},
-    "mandy": {"category": "mdma", "weight": 0.85},
-    "lsd": {"category": "lsd", "weight": 0.90},
-    "acid": {"category": "lsd", "weight": 0.75},
-    "tabs": {"category": "lsd", "weight": 0.65},
-    "blotter": {"category": "lsd", "weight": 0.80},
-    "lucy": {"category": "lsd", "weight": 0.75},
-    "shrooms": {"category": "psilocybin", "weight": 0.85},
-    "magic mushrooms": {"category": "psilocybin", "weight": 0.90},
-    "psilocybin": {"category": "psilocybin", "weight": 0.95},
-    "weed": {"category": "cannabis", "weight": 0.75},
-    "ganja": {"category": "cannabis", "weight": 0.80},
-    "bud": {"category": "cannabis", "weight": 0.60},
-    "grass": {"category": "cannabis", "weight": 0.55},
-    "mary jane": {"category": "cannabis", "weight": 0.85},
-    "420": {"category": "cannabis", "weight": 0.70},
-    "hash": {"category": "cannabis", "weight": 0.70},
-    "kush": {"category": "cannabis", "weight": 0.75},
-    "pot": {"category": "cannabis", "weight": 0.65},
-    "reefer": {"category": "cannabis", "weight": 0.70},
-    "skunk": {"category": "cannabis", "weight": 0.65},
-    "charas": {"category": "cannabis", "weight": 0.85},
-    "smока": {"category": "cannabis", "weight": 0.70},
-    "bhang": {"category": "cannabis", "weight": 0.80},
-    "afeem": {"category": "opium", "weight": 0.90},
-    "opium": {"category": "opium", "weight": 0.90},
-    "poppy": {"category": "opium", "weight": 0.65},
-    "xan": {"category": "benzodiazepine", "weight": 0.80},
-    "xanax": {"category": "benzodiazepine", "weight": 0.85},
-    "bars": {"category": "benzodiazepine", "weight": 0.65},
-    "benzos": {"category": "benzodiazepine", "weight": 0.85},
-    "valium": {"category": "benzodiazepine", "weight": 0.80},
-    "oxy": {"category": "opioid", "weight": 0.85},
-    "oxycodone": {"category": "opioid", "weight": 0.90},
-    "percs": {"category": "opioid", "weight": 0.80},
-    "vikes": {"category": "opioid", "weight": 0.80},
-    "hydrocodone": {"category": "opioid", "weight": 0.90},
-    "fentanyl": {"category": "opioid", "weight": 0.95},
-    "fent": {"category": "opioid", "weight": 0.90},
-    "tramadol": {"category": "opioid", "weight": 0.85},
-    "ketamine": {"category": "dissociative", "weight": 0.90},
-    "ket": {"category": "dissociative", "weight": 0.80},
-    "special k": {"category": "dissociative", "weight": 0.90},
-    "rohypnol": {"category": "depressant", "weight": 0.90},
-    "roofies": {"category": "depressant", "weight": 0.90},
-    "ghb": {"category": "depressant", "weight": 0.90},
-    "coke delivery": {"category": "cocaine_sale", "weight": 0.98},
-    "home delivery drugs": {"category": "drug_sale", "weight": 0.98},
-    "stuff available": {"category": "drug_sale", "weight": 0.75},
-    "quality stuff": {"category": "drug_sale", "weight": 0.70},
-    "top quality": {"category": "drug_sale", "weight": 0.65},
-    "dm for price": {"category": "drug_sale", "weight": 0.80},
-    "dm to order": {"category": "drug_sale", "weight": 0.80},
-    "ping me": {"category": "drug_sale", "weight": 0.65},
-    "discreet delivery": {"category": "drug_sale", "weight": 0.90},
-    "stealth shipping": {"category": "drug_sale", "weight": 0.90},
-    "guaranteed delivery": {"category": "drug_sale", "weight": 0.75},
-    "no. 4": {"category": "heroin", "weight": 0.85},
-    "no4": {"category": "heroin", "weight": 0.80},
-    "smack": {"category": "heroin", "weight": 0.85},
-    "peddler": {"category": "drug_sale", "weight": 0.70},
-    "dealer": {"category": "drug_sale", "weight": 0.70},
-    "plug": {"category": "drug_sale", "weight": 0.70},
-    "white powder": {"category": "cocaine", "weight": 0.80},
-    "brown powder": {"category": "heroin", "weight": 0.80},
-    "maal": {"category": "drug_sale", "weight": 0.70},
-    "maal available": {"category": "drug_sale", "weight": 0.85},
-    "maal chahiye": {"category": "drug_sale", "weight": 0.90},
-    "maal delivery": {"category": "drug_sale", "weight": 0.85},
-    "best maal": {"category": "drug_sale", "weight": 0.80},
-    "a++ quality": {"category": "drug_sale", "weight": 0.85},
-    "a++ grade": {"category": "drug_sale", "weight": 0.85},
-    "a++ maal": {"category": "drug_sale", "weight": 0.85},
-    "chitta": {"category": "heroin", "weight": 0.90},
-    "chittha": {"category": "heroin", "weight": 0.90},
-    "smack available": {"category": "heroin", "weight": 0.95},
-    "गांजा": {"category": "cannabis", "weight": 0.80},
-    "चरस": {"category": "cannabis", "weight": 0.85},
-    "अफीम": {"category": "opium", "weight": 0.90},
-    "चिट्ठा": {"category": "heroin", "weight": 0.90},
-    "चिट्टा": {"category": "heroin", "weight": 0.90},
-    "स्मैक": {"category": "heroin", "weight": 0.85},
-    "नशा": {"category": "drug_sale", "weight": 0.75},
-    "माल": {"category": "drug_sale", "weight": 0.70},
-    "ड्रग्स": {"category": "drug_sale", "weight": 0.85},
-    "डोडा पोस्ट": {"category": "opium", "weight": 0.90},
-    "डोडा": {"category": "opium", "weight": 0.85},
-    "doda post": {"category": "opium", "weight": 0.90},
-    "doda": {"category": "opium", "weight": 0.85},
-    "pudiya": {"category": "drug_sale", "weight": 0.75},
-    "party saman": {"category": "drug_sale", "weight": 0.85},
-    "party ka saman": {"category": "drug_sale", "weight": 0.85},
-    "pahadi stuff": {"category": "cannabis", "weight": 0.85},
-    "pahadi maal": {"category": "cannabis", "weight": 0.85},
-    "neend ki dawai": {"category": "opioid", "weight": 0.90},
-    "special tablets": {"category": "drug_sale", "weight": 0.80},
-    "माल चाहिए": {"category": "drug_sale", "weight": 0.90},
-    "fresh maal": {"category": "drug_sale", "weight": 0.85}
+    "heroin": {
+      "category": "heroin",
+      "weight": 0.95
+    },
+    "smack": {
+      "category": "heroin",
+      "weight": 0.85
+    },
+    "horse": {
+      "category": "heroin",
+      "weight": 0.7
+    },
+    "brown sugar": {
+      "category": "heroin",
+      "weight": 0.9
+    },
+    "brown": {
+      "category": "heroin",
+      "weight": 0.55
+    },
+    "black tar": {
+      "category": "heroin",
+      "weight": 0.95
+    },
+    "dope": {
+      "category": "heroin",
+      "weight": 0.65
+    },
+    "junk": {
+      "category": "heroin",
+      "weight": 0.65
+    },
+    "cocaine": {
+      "category": "cocaine",
+      "weight": 0.95
+    },
+    "snow": {
+      "category": "cocaine",
+      "weight": 0.8
+    },
+    "coke": {
+      "category": "cocaine",
+      "weight": 0.8
+    },
+    "blow": {
+      "category": "cocaine",
+      "weight": 0.75
+    },
+    "white": {
+      "category": "cocaine",
+      "weight": 0.55
+    },
+    "nose candy": {
+      "category": "cocaine",
+      "weight": 0.9
+    },
+    "charlie": {
+      "category": "cocaine",
+      "weight": 0.75
+    },
+    "yayo": {
+      "category": "cocaine",
+      "weight": 0.85
+    },
+    "crack": {
+      "category": "crack_cocaine",
+      "weight": 0.85
+    },
+    "rock": {
+      "category": "crack_cocaine",
+      "weight": 0.65
+    },
+    "freebase": {
+      "category": "crack_cocaine",
+      "weight": 0.9
+    },
+    "methamphetamine": {
+      "category": "methamphetamine",
+      "weight": 0.95
+    },
+    "meth": {
+      "category": "methamphetamine",
+      "weight": 0.9
+    },
+    "crystal": {
+      "category": "methamphetamine",
+      "weight": 0.7
+    },
+    "ice": {
+      "category": "methamphetamine",
+      "weight": 0.75
+    },
+    "glass": {
+      "category": "methamphetamine",
+      "weight": 0.7
+    },
+    "tina": {
+      "category": "methamphetamine",
+      "weight": 0.85
+    },
+    "crank": {
+      "category": "methamphetamine",
+      "weight": 0.8
+    },
+    "speed": {
+      "category": "methamphetamine",
+      "weight": 0.65
+    },
+    "tweak": {
+      "category": "methamphetamine",
+      "weight": 0.8
+    },
+    "mdma": {
+      "category": "mdma",
+      "weight": 0.9
+    },
+    "ecstasy": {
+      "category": "mdma",
+      "weight": 0.9
+    },
+    "molly": {
+      "category": "mdma",
+      "weight": 0.85
+    },
+    "xtc": {
+      "category": "mdma",
+      "weight": 0.9
+    },
+    "pingers": {
+      "category": "mdma",
+      "weight": 0.85
+    },
+    "mandy": {
+      "category": "mdma",
+      "weight": 0.85
+    },
+    "lsd": {
+      "category": "lsd",
+      "weight": 0.9
+    },
+    "acid": {
+      "category": "lsd",
+      "weight": 0.75
+    },
+    "tabs": {
+      "category": "lsd",
+      "weight": 0.65
+    },
+    "blotter": {
+      "category": "lsd",
+      "weight": 0.8
+    },
+    "lucy": {
+      "category": "lsd",
+      "weight": 0.75
+    },
+    "shrooms": {
+      "category": "psilocybin",
+      "weight": 0.85
+    },
+    "magic mushrooms": {
+      "category": "psilocybin",
+      "weight": 0.9
+    },
+    "psilocybin": {
+      "category": "psilocybin",
+      "weight": 0.95
+    },
+    "weed": {
+      "category": "cannabis",
+      "weight": 0.75
+    },
+    "ganja": {
+      "category": "cannabis",
+      "weight": 0.8
+    },
+    "bud": {
+      "category": "cannabis",
+      "weight": 0.6
+    },
+    "grass": {
+      "category": "cannabis",
+      "weight": 0.55
+    },
+    "mary jane": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "420": {
+      "category": "cannabis",
+      "weight": 0.7
+    },
+    "hash": {
+      "category": "cannabis",
+      "weight": 0.7
+    },
+    "kush": {
+      "category": "cannabis",
+      "weight": 0.75
+    },
+    "pot": {
+      "category": "cannabis",
+      "weight": 0.65
+    },
+    "reefer": {
+      "category": "cannabis",
+      "weight": 0.7
+    },
+    "skunk": {
+      "category": "cannabis",
+      "weight": 0.65
+    },
+    "charas": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "smока": {
+      "category": "cannabis",
+      "weight": 0.7
+    },
+    "bhang": {
+      "category": "cannabis",
+      "weight": 0.8
+    },
+    "afeem": {
+      "category": "opium",
+      "weight": 0.9
+    },
+    "opium": {
+      "category": "opium",
+      "weight": 0.9
+    },
+    "poppy": {
+      "category": "opium",
+      "weight": 0.65
+    },
+    "xan": {
+      "category": "benzodiazepine",
+      "weight": 0.8
+    },
+    "xanax": {
+      "category": "benzodiazepine",
+      "weight": 0.85
+    },
+    "bars": {
+      "category": "benzodiazepine",
+      "weight": 0.65
+    },
+    "benzos": {
+      "category": "benzodiazepine",
+      "weight": 0.85
+    },
+    "valium": {
+      "category": "benzodiazepine",
+      "weight": 0.8
+    },
+    "oxy": {
+      "category": "opioid",
+      "weight": 0.85
+    },
+    "oxycodone": {
+      "category": "opioid",
+      "weight": 0.9
+    },
+    "percs": {
+      "category": "opioid",
+      "weight": 0.8
+    },
+    "vikes": {
+      "category": "opioid",
+      "weight": 0.8
+    },
+    "hydrocodone": {
+      "category": "opioid",
+      "weight": 0.9
+    },
+    "fentanyl": {
+      "category": "opioid",
+      "weight": 0.95
+    },
+    "fent": {
+      "category": "opioid",
+      "weight": 0.9
+    },
+    "tramadol": {
+      "category": "opioid",
+      "weight": 0.85
+    },
+    "ketamine": {
+      "category": "dissociative",
+      "weight": 0.9
+    },
+    "ket": {
+      "category": "dissociative",
+      "weight": 0.8
+    },
+    "special k": {
+      "category": "dissociative",
+      "weight": 0.9
+    },
+    "rohypnol": {
+      "category": "depressant",
+      "weight": 0.9
+    },
+    "roofies": {
+      "category": "depressant",
+      "weight": 0.9
+    },
+    "ghb": {
+      "category": "depressant",
+      "weight": 0.9
+    },
+    "coke delivery": {
+      "category": "cocaine_sale",
+      "weight": 0.98
+    },
+    "home delivery drugs": {
+      "category": "drug_sale",
+      "weight": 0.98
+    },
+    "stuff available": {
+      "category": "drug_sale",
+      "weight": 0.75
+    },
+    "quality stuff": {
+      "category": "drug_sale",
+      "weight": 0.7
+    },
+    "top quality": {
+      "category": "drug_sale",
+      "weight": 0.65
+    },
+    "dm for price": {
+      "category": "drug_sale",
+      "weight": 0.8
+    },
+    "dm to order": {
+      "category": "drug_sale",
+      "weight": 0.8
+    },
+    "ping me": {
+      "category": "drug_sale",
+      "weight": 0.65
+    },
+    "discreet delivery": {
+      "category": "drug_sale",
+      "weight": 0.9
+    },
+    "stealth shipping": {
+      "category": "drug_sale",
+      "weight": 0.9
+    },
+    "guaranteed delivery": {
+      "category": "drug_sale",
+      "weight": 0.75
+    },
+    "no. 4": {
+      "category": "heroin",
+      "weight": 0.85
+    },
+    "no4": {
+      "category": "heroin",
+      "weight": 0.8
+    },
+    "peddler": {
+      "category": "drug_sale",
+      "weight": 0.7
+    },
+    "dealer": {
+      "category": "drug_sale",
+      "weight": 0.7
+    },
+    "plug": {
+      "category": "drug_sale",
+      "weight": 0.7
+    },
+    "white powder": {
+      "category": "cocaine",
+      "weight": 0.8
+    },
+    "brown powder": {
+      "category": "heroin",
+      "weight": 0.8
+    },
+    "maal": {
+      "category": "drug_sale",
+      "weight": 0.7
+    },
+    "maal available": {
+      "category": "drug_sale",
+      "weight": 0.85
+    },
+    "maal chahiye": {
+      "category": "drug_sale",
+      "weight": 0.9
+    },
+    "maal delivery": {
+      "category": "drug_sale",
+      "weight": 0.85
+    },
+    "best maal": {
+      "category": "drug_sale",
+      "weight": 0.8
+    },
+    "a++ quality": {
+      "category": "drug_sale",
+      "weight": 0.85
+    },
+    "a++ grade": {
+      "category": "drug_sale",
+      "weight": 0.85
+    },
+    "a++ maal": {
+      "category": "drug_sale",
+      "weight": 0.85
+    },
+    "chitta": {
+      "category": "heroin",
+      "weight": 0.9
+    },
+    "chittha": {
+      "category": "heroin",
+      "weight": 0.9
+    },
+    "smack available": {
+      "category": "heroin",
+      "weight": 0.95
+    },
+    "गांजा": {
+      "category": "cannabis",
+      "weight": 0.8
+    },
+    "चरस": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "अफीम": {
+      "category": "opium",
+      "weight": 0.9
+    },
+    "चिट्ठा": {
+      "category": "heroin",
+      "weight": 0.9
+    },
+    "चिट्टा": {
+      "category": "heroin",
+      "weight": 0.9
+    },
+    "स्मैक": {
+      "category": "heroin",
+      "weight": 0.85
+    },
+    "नशा": {
+      "category": "drug_sale",
+      "weight": 0.75
+    },
+    "माल": {
+      "category": "drug_sale",
+      "weight": 0.7
+    },
+    "ड्रग्स": {
+      "category": "drug_sale",
+      "weight": 0.85
+    },
+    "डोडा पोस्ट": {
+      "category": "opium",
+      "weight": 0.9
+    },
+    "डोडा": {
+      "category": "opium",
+      "weight": 0.85
+    },
+    "doda post": {
+      "category": "opium",
+      "weight": 0.9
+    },
+    "doda": {
+      "category": "opium",
+      "weight": 0.85
+    },
+    "pudiya": {
+      "category": "drug_sale",
+      "weight": 0.75
+    },
+    "party saman": {
+      "category": "drug_sale",
+      "weight": 0.85
+    },
+    "party ka saman": {
+      "category": "drug_sale",
+      "weight": 0.85
+    },
+    "pahadi stuff": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "pahadi maal": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "neend ki dawai": {
+      "category": "opioid",
+      "weight": 0.9
+    },
+    "special tablets": {
+      "category": "drug_sale",
+      "weight": 0.8
+    },
+    "माल चाहिए": {
+      "category": "drug_sale",
+      "weight": 0.9
+    },
+    "fresh maal": {
+      "category": "drug_sale",
+      "weight": 0.85
+    },
+    "marijuana": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "cannabis": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "hashish": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "hydroponic weed": {
+      "category": "cannabis",
+      "weight": 0.92
+    },
+    "og kush": {
+      "category": "cannabis",
+      "weight": 0.88
+    },
+    "sulfa": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "bhang goli": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "malana cream": {
+      "category": "cannabis",
+      "weight": 0.92
+    },
+    "kasol cream": {
+      "category": "cannabis",
+      "weight": 0.9
+    },
+    "green maal": {
+      "category": "cannabis",
+      "weight": 0.82
+    },
+    "सुल्फा": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "भांग गोली": {
+      "category": "cannabis",
+      "weight": 0.85
+    },
+    "मलाना क्रीम": {
+      "category": "cannabis",
+      "weight": 0.92
+    },
+    "poppy husk": {
+      "category": "opium",
+      "weight": 0.85
+    },
+    "poppy straw": {
+      "category": "opium",
+      "weight": 0.85
+    },
+    "bhukki": {
+      "category": "opium",
+      "weight": 0.88
+    },
+    "डोडा पोस्त": {
+      "category": "opium",
+      "weight": 0.9
+    },
+    "भुक्की": {
+      "category": "opium",
+      "weight": 0.88
+    },
+    "heroin chitta": {
+      "category": "heroin",
+      "weight": 0.95
+    },
+    "हेरोइन": {
+      "category": "heroin",
+      "weight": 0.95
+    },
+    "crack cocaine": {
+      "category": "cocaine",
+      "weight": 0.95
+    },
+    "कोकीन": {
+      "category": "cocaine",
+      "weight": 0.95
+    },
+    "crystal meth": {
+      "category": "methamphetamine",
+      "weight": 0.95
+    },
+    "ice drug": {
+      "category": "methamphetamine",
+      "weight": 0.92
+    },
+    "amphetamine": {
+      "category": "methamphetamine",
+      "weight": 0.9
+    },
+    "ice nasha": {
+      "category": "methamphetamine",
+      "weight": 0.92
+    },
+    "क्रिस्टल मेथ": {
+      "category": "methamphetamine",
+      "weight": 0.95
+    },
+    "mephedrone": {
+      "category": "mdma",
+      "weight": 0.95
+    },
+    "meow meow": {
+      "category": "mdma",
+      "weight": 0.92
+    },
+    "md drug": {
+      "category": "mdma",
+      "weight": 0.92
+    },
+    "md maal": {
+      "category": "mdma",
+      "weight": 0.9
+    },
+    "एमडीएमए": {
+      "category": "mdma",
+      "weight": 0.92
+    },
+    "lsd blotter": {
+      "category": "lsd",
+      "weight": 0.92
+    },
+    "acid tabs": {
+      "category": "lsd",
+      "weight": 0.9
+    },
+    "morphine": {
+      "category": "opioid",
+      "weight": 0.9
+    },
+    "codeine": {
+      "category": "opioid",
+      "weight": 0.85
+    },
+    "codeine syrup": {
+      "category": "opioid",
+      "weight": 0.9
+    },
+    "phensedyl": {
+      "category": "opioid",
+      "weight": 0.9
+    },
+    "corex syrup": {
+      "category": "opioid",
+      "weight": 0.88
+    },
+    "alprazolam": {
+      "category": "benzodiazepine",
+      "weight": 0.9
+    },
+    "nitrazepam": {
+      "category": "benzodiazepine",
+      "weight": 0.9
+    },
+    "narcotics": {
+      "category": "drug_sale",
+      "weight": 0.78
+    },
+    "contraband": {
+      "category": "drug_sale",
+      "weight": 0.78
+    },
+    "nasha goli": {
+      "category": "drug_sale",
+      "weight": 0.88
+    },
+    "nashe ki dawai": {
+      "category": "drug_sale",
+      "weight": 0.88
+    },
+    "cough syrup": {
+      "category": "drug_sale",
+      "weight": 0.7
+    },
+    "नशीली गोलियां": {
+      "category": "drug_sale",
+      "weight": 0.88
+    },
+    "नशीला सिरप": {
+      "category": "drug_sale",
+      "weight": 0.88
+    },
+    "नशीला पदार्थ": {
+      "category": "drug_sale",
+      "weight": 0.85
+    }
   },
   "emojis": {
-    "🍁": {"category": "cannabis", "weight": 0.50},
-    "😮‍💨": {"category": "cannabis", "weight": 0.45},
-    "🛵": {"category": "drug_sale", "weight": 0.40},
-    "🌿": {"category": "cannabis", "weight": 0.65},
-    "🍃": {"category": "cannabis", "weight": 0.60},
-    "💊": {"category": "pills", "weight": 0.70},
-    "💉": {"category": "injection_drug", "weight": 0.80},
-    "❄️": {"category": "cocaine", "weight": 0.65},
-    "⛄": {"category": "cocaine", "weight": 0.60},
-    "🔥": {"category": "drug_sale", "weight": 0.45},
-    "🌸": {"category": "heroin", "weight": 0.55},
-    "🍄": {"category": "psilocybin", "weight": 0.70},
-    "🧊": {"category": "methamphetamine", "weight": 0.65},
-    "💎": {"category": "methamphetamine", "weight": 0.60},
-    "👃": {"category": "cocaine", "weight": 0.65},
-    "🤑": {"category": "drug_sale", "weight": 0.50},
-    "📦": {"category": "drug_sale", "weight": 0.50},
-    "🚀": {"category": "drug_sale", "weight": 0.45},
-    "☕": {"category": "mdma", "weight": 0.55},
-    "🎱": {"category": "cocaine", "weight": 0.70},
-    "🍬": {"category": "mdma", "weight": 0.55},
-    "💣": {"category": "drug_sale", "weight": 0.55},
-    "🌙": {"category": "drug_sale", "weight": 0.45}
+    "🍁": {
+      "category": "cannabis",
+      "weight": 0.5
+    },
+    "😮‍💨": {
+      "category": "cannabis",
+      "weight": 0.45
+    },
+    "🛵": {
+      "category": "drug_sale",
+      "weight": 0.4
+    },
+    "🌿": {
+      "category": "cannabis",
+      "weight": 0.65
+    },
+    "🍃": {
+      "category": "cannabis",
+      "weight": 0.6
+    },
+    "💊": {
+      "category": "pills",
+      "weight": 0.7
+    },
+    "💉": {
+      "category": "injection_drug",
+      "weight": 0.8
+    },
+    "❄️": {
+      "category": "cocaine",
+      "weight": 0.65
+    },
+    "⛄": {
+      "category": "cocaine",
+      "weight": 0.6
+    },
+    "🔥": {
+      "category": "drug_sale",
+      "weight": 0.45
+    },
+    "🌸": {
+      "category": "heroin",
+      "weight": 0.55
+    },
+    "🍄": {
+      "category": "psilocybin",
+      "weight": 0.7
+    },
+    "🧊": {
+      "category": "methamphetamine",
+      "weight": 0.65
+    },
+    "💎": {
+      "category": "methamphetamine",
+      "weight": 0.6
+    },
+    "👃": {
+      "category": "cocaine",
+      "weight": 0.65
+    },
+    "🤑": {
+      "category": "drug_sale",
+      "weight": 0.5
+    },
+    "📦": {
+      "category": "drug_sale",
+      "weight": 0.5
+    },
+    "🚀": {
+      "category": "drug_sale",
+      "weight": 0.45
+    },
+    "☕": {
+      "category": "mdma",
+      "weight": 0.55
+    },
+    "🎱": {
+      "category": "cocaine",
+      "weight": 0.7
+    },
+    "🍬": {
+      "category": "mdma",
+      "weight": 0.55
+    },
+    "💣": {
+      "category": "drug_sale",
+      "weight": 0.55
+    },
+    "🌙": {
+      "category": "drug_sale",
+      "weight": 0.45
+    }
   }
 }

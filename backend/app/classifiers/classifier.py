@@ -62,9 +62,15 @@ _WEAK_OBJECT_TERMS: Set[str] = {
     "sim card", "sim cards", "sim available", "sim card available",
     "high limit", "vintage account", "vintage accounts", "old account", "current a/c",
     "full kit", "voter id", "savings bank", "aadhaar pan", "hdfc ca", "icici ca", "sbi ca", "axis ca",
-    # "goods" slang and weapons named without sale phrasing
+    "bank account", "saving account", "current account", "merchant account", "merchant upi",
+    "upi account", "bank kit", "rupay debit card", "visa debit card", "mastercard debit",
+    "khata", "bank khata", "company account", "atm pin",
+    "बैंक खाता", "बैंक अकाउंट", "सेविंग अकाउंट", "करंट अकाउंट", "चालू खाता",
+    "कंपनी अकाउंट", "एटीएम कार्ड", "डेबिट कार्ड", "क्रेडिट कार्ड", "एटीएम पिन",
+    # "goods" slang and weapons/objects named without sale phrasing
     "maal", "माल", "pistol", "revolver", "rifle", "crypto wallet", "btc wallet", "original looking",
-    "khilone", "tools", "naya saman", "goli", "pahadi stuff", "special tablets", "md",
+    "khilone", "tools", "naya saman", "goli", "गोली", "pahadi stuff", "special tablets", "md",
+    "magazine", "blank gun", "desi saman", "iron toy", "cough syrup", "narcotics", "contraband",
 }
 
 # Term -> pattern that reveals a benign meaning; the term is then ignored.
@@ -84,6 +90,8 @@ _BENIGN_COLLOCATION_RE: Dict[str, str] = {
     "pistol": r"toy|water\s*(?:pistol|gun)|nerf|holi|replica|airsoft|paintball|bgmi|gun\s*skin",
     "revolver": r"toy|water\s*(?:pistol|gun)|nerf|holi|replica|airsoft|paintball|bgmi|gun\s*skin",
     "rifle": r"toy|water\s*(?:pistol|gun)|nerf|holi|replica|airsoft|paintball|bgmi|gun\s*skin",
+    "magazine": r"news\s+magazine|magazine\s+(?:issue|cover|edition|subscription|article)|read\s+(?:a|the)\s+magazine",
+    "cough syrup": r"doctor|prescrib|pharmacy|medical\s+store|cold\s+(?:and|&)\s+cough|symptom",
     "maal": r"protein|whey|creatine|supplement|gym|fitness|diet|vitamin",
     "aadhaar pan": r"se\s+link|link\s+karwa|pan\s+inactive|official\s+notice|uidai|income\s+tax",
 }
@@ -100,9 +108,15 @@ _ANCHOR_WEIGHT = 0.80
 # Sale/rent/recruitment verbs that imply a transaction (generic availability and
 # delivery words are intent, but not enough on their own to promote a weak object).
 _STRONG_INTENT = (
-    r"for\s+sale|sale|on\s+rent|rent|rental|wanted|commission|supplier|supply|stock|"
-    r"order\s+now|buy\s+now|selling|sell|chahiye|चाहिए|bikau|kiraye|kiraya|lena\s+hai|dena\s+hai|"
-    r"deni\s+hai|len\s+den|बिकाऊ|किराए|सप्लाई|wholesale|bulk\s+(?:order|rate|me)|claim\s+now"
+    r"for\s+sale|sale|on\s+rent|for\s+rent|rent\s+par|rent|rental|wanted|needed|required|"
+    r"commission(?:\s+par)?|supplier|supply|stock|order\s+now|buy\s+now|buy|selling|sell|"
+    r"cashout|direct\s+deal|with\s+pin|pin\s+ke\s+sath|bina\s+kyc|available\s+hai|"
+    r"urgent\s+chahiye|chahiye|bikau|kiraye(?:\s+par(?:\s+chahiye)?)?|kiraya|"
+    r"lena\s+hai|dena\s+hai|deni\s+hai|len\s+den|sast[ae](?:\s+me)?|"
+    r"wholesale|bulk(?:\s+(?:order|rate|me))?|claim\s+now|"
+    r"बिकाऊ(?:\s+है)?|खरीदें|बेचना\s+है|उपलब्ध(?:\s+है)?|सप्लाई|डीलर|"
+    r"होम\s+डिलीवरी|कैश\s+ऑन\s+डिलीवरी|थोक(?:\s+में)?|सस्ता|तुरंत\s+चाहिए|"
+    r"चाहिए|किराए(?:\s+पर(?:\s+चाहिए)?)?|कमीशन(?:\s+पर)?|पिन\s+के\s+साथ|बिना\s+केवाईसी"
 )
 
 # ── OTP/social-engineering whitelist ─────────────────────────────────────────
@@ -118,7 +132,7 @@ _FRAUD_WHITELIST: Set[str] = {
 
 # ── Intent, CTA/payment, and negative-context patterns ────────────────────────
 _SALE_INTENT_RE = re.compile(
-    rf"(?<!\w)(?:{_STRONG_INTENT}|available|ready|delivery|deliver|shipping|उपलब्ध)(?!\w)",
+    rf"(?<!\w)(?:{_STRONG_INTENT}|available|ready|delivery|deliver|shipping|डिलीवरी|उपलब्ध)(?!\w)",
     re.IGNORECASE,
 )
 
@@ -128,13 +142,14 @@ _STRONG_INTENT_RE = re.compile(rf"(?<!\w)(?:{_STRONG_INTENT})(?!\w)", re.IGNOREC
 # arbitrary qualifiers in between ("Need India corporate account"). Matches
 # count as a strong sale verb for weak-object promotion.
 _BUYER_INTENT_RE = re.compile(
-    r"need\s+(?:\w+\s+){0,3}(?:accounts?|upi|atm|sim\b|debit\s+card|credit\s+card)",
+    r"(?:need|wanted|required)\s+(?:\w+\s+){0,3}(?:accounts?|upi|atm|sim\b|bank\s+kit|debit\s+card|credit\s+card)",
     re.IGNORECASE,
 )
 
 _CTA_PAYMENT_RE = re.compile(
     r"(?<!\w)(?:dm|dm\s+me|inbox|ping|contact|whatsapp|telegram|escrow|cod|"
-    r"cash\s+on\s+delivery|upi|usdt|btc|cashout|price|rate|bulk|wholesale|संपर्क)(?!\w)",
+    r"cash\s+on\s+delivery|home\s+delivery|direct\s+deal|upi|usdt|btc|cashout|"
+    r"price|rate|bulk|wholesale|संपर्क|डिलीवरी|होम\s+डिलीवरी|कैश\s+ऑन\s+डिलीवरी)(?!\w)",
     re.IGNORECASE,
 )
 
