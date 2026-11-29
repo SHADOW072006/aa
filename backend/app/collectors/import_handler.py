@@ -35,7 +35,7 @@ from app.db.crud import (
 from app.db.database import get_session
 from app.db.models import Alert, Identifier, ImportBatch, Message
 from app.extractors.identifier_extractor import extract, is_contact_identifier
-from app.extractors.ocr import extract_text_from_image
+from app.extractors.ocr import extract_text_from_bytes, extract_text_from_image
 from app.services.evidence_hashing import (
     compute_evidence_hash,
     compute_media_hash,
@@ -43,6 +43,7 @@ from app.services.evidence_hashing import (
     compute_original_text_hash,
 )
 from app.services.minhash_service import get_minhash_index
+from app.services.scoring_service import compute_composite_score
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,35 @@ def _image_phash(validated_path: Optional[Path]) -> Optional[str]:
     except Exception as exc:  # noqa: BLE001
         logger.debug("phash failed for %s: %s", validated_path, exc)
         return None
+
+
+def _image_phash_bytes(image_bytes: bytes) -> Optional[str]:
+    """Perceptual hash of an in-memory image (near-duplicate detection)."""
+    if not image_bytes:
+        return None
+    try:
+        from PIL import Image  # noqa: PLC0415
+        import imagehash  # noqa: PLC0415
+
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            return str(imagehash.phash(img))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("phash failed for in-memory image: %s", exc)
+        return None
+
+
+async def _cached_ocr_bytes(image_bytes: bytes, media_hash: Optional[str]) -> Optional[str]:
+    """OCR in-memory image bytes with the same media-hash-keyed cache."""
+    if not image_bytes:
+        return None
+    _load_ocr_cache()
+    key = media_hash or hashlib.sha256(image_bytes).hexdigest()
+    if key in _ocr_cache:
+        return _ocr_cache[key]
+    text = await extract_text_from_bytes(image_bytes)
+    _ocr_cache[key] = text
+    _save_ocr_cache()
+    return text
 
 
 def validate_import_media_path(raw_path: str, media_root: Optional[str] = None) -> Path:
@@ -237,6 +267,32 @@ def _find_label_col(row: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+# Column-role map for the preview's field report: every column present in
+# the file is bucketed to the project field it feeds (first match wins).
+_FIELD_ROLES: Tuple[Tuple[str, tuple], ...] = (
+    ("message text", _TEXT_COLS),
+    ("channel", _CHANNEL_COLS),
+    ("timestamp", _DATE_COLS),
+    ("sender", _SENDER_COLS),
+    ("message id", _ID_COLS),
+    ("media", _IMAGE_COLS),
+    ("label", _LABEL_COLS),
+)
+
+
+def _column_roles(columns: set) -> Dict[str, str]:
+    """Bucket every file column to the project role it feeds ('not used' otherwise)."""
+    roles: Dict[str, str] = {}
+    for col in sorted(str(c) for c in columns):
+        for role, candidates in _FIELD_ROLES:
+            if col.lower().strip() in candidates:
+                roles[col] = role
+                break
+        else:
+            roles[col] = "not used"
+    return roles
+
+
 def _flag_label(raw: Optional[str]) -> Optional[bool]:
     """
     Map a free-form dataset label to a boolean "should be flagged" verdict:
@@ -312,6 +368,8 @@ def validate_rows(
         "identifiers": {"total": 0, "distinct": 0, "by_type": {}, "shared_across_channels": 0},
         "media_rows": 0,
         "sample_flagged": [],
+        "field_mapping": {"columns": {}, "mapped": 0, "unused": 0},
+        "channel_assessment": [],
         "note": "Preview only — nothing was imported. OCR is not run in preview.",
     }
 
@@ -320,16 +378,20 @@ def validate_rows(
     ident_channels: Dict[str, set] = {}
     ident_type_count: Dict[str, int] = {}
     total_idents = 0
+    columns_present: set = set()
+    channel_evidence: Dict[str, List[dict]] = {}
+    channel_meta: Dict[str, Dict[str, Any]] = {}
 
     for idx, row in enumerate(rows):
         try:
             f = _row_fields(row)
+            columns_present.update(str(k) for k in row.keys())
             if f["channel"]:
                 report["channels"][f["channel"]] = report["channels"].get(f["channel"], 0) + 1
             if f["image_path"]:
                 report["media_rows"] += 1
 
-            _, ts_status = _parse_date(f["date_raw"])
+            ts, ts_status = _parse_date(f["date_raw"])
             report["timestamps"][ts_status] += 1
             if ts_status == "unparsed" and len(report["timestamps"]["unparsed_row_indices"]) < 20:
                 report["timestamps"]["unparsed_row_indices"].append(idx)
@@ -368,6 +430,28 @@ def validate_rows(
                 ident_type_count[ident.type] = ident_type_count.get(ident.type, 0) + 1
                 if is_contact_identifier(ident.type):
                     ident_channels.setdefault(ident.normalised, set()).add(f["channel"] or "?")
+
+            # Per-channel evidence for the composite scam verdict — the same
+            # inputs the live scanner feeds compute_composite_score.
+            ch_key = f["channel"] or "(no channel)"
+            meta = channel_meta.setdefault(ch_key, {
+                "messages": 0, "flagged": 0, "high": 0,
+                "identifiers": 0, "categories": {},
+            })
+            meta["messages"] += 1
+            meta["identifiers"] += len(idents)
+            if result.is_flagged:
+                meta["flagged"] += 1
+                if result.risk_level == "HIGH":
+                    meta["high"] += 1
+                for c in result.categories:
+                    meta["categories"][c] = meta["categories"].get(c, 0) + 1
+            channel_evidence.setdefault(ch_key, []).append({
+                "classifier_score": result.score,
+                "risk_level": result.risk_level,
+                "severity_tier": result.severity_tier,
+                "message_timestamp": ts,
+            })
         except Exception as exc:
             if len(report["errors"]) < 20:
                 report["errors"].append({"row_index": idx, "error": str(exc)})
@@ -402,6 +486,44 @@ def validate_rows(
             "agreement_rate": round(agree / len(labelled), 4),
             "disagreement_samples": disagreements,
         }
+
+    # Field mapping: which file columns feed which project field.
+    roles = _column_roles(columns_present)
+    report["field_mapping"] = {
+        "columns": roles,
+        "mapped": sum(1 for r in roles.values() if r != "not used"),
+        "unused": sum(1 for r in roles.values() if r == "not used"),
+    }
+
+    # Channel scam verdicts from the project's own composite scorer — the
+    # same compute_composite_score the live scanner rates channels with.
+    assessment = []
+    for ch_key, evidence in channel_evidence.items():
+        meta = channel_meta[ch_key]
+        comp = compute_composite_score(evidence)
+        flagged_ratio = meta["flagged"] / meta["messages"] if meta["messages"] else 0.0
+        if flagged_ratio >= 0.3 or comp["composite_score"] >= 0.45:
+            verdict = "scam-related"
+        elif meta["flagged"] > 0:
+            verdict = "suspicious"
+        else:
+            verdict = "benign"
+        assessment.append({
+            "channel": ch_key,
+            "messages": meta["messages"],
+            "flagged": meta["flagged"],
+            "high": meta["high"],
+            "identifiers": meta["identifiers"],
+            "top_categories": [
+                c for c, _ in sorted(meta["categories"].items(), key=lambda kv: -kv[1])[:3]
+            ],
+            "composite_score": round(comp["composite_score"], 4),
+            "max_message_score": round(comp["max_message_score"], 4),
+            "high_confidence_messages": comp["high_confidence_message_count"],
+            "verdict": verdict,
+        })
+    assessment.sort(key=lambda c: (-c["composite_score"], -c["flagged"]))
+    report["channel_assessment"] = assessment
     return report
 
 
@@ -554,6 +676,9 @@ async def process_rows(
 
                 if existing is not None:
                     duplicates += 1
+                    # Re-uploading a file re-associates its rows with the new
+                    # batch so batch reports stay complete for re-imports.
+                    existing.import_batch_id = batch_id
                     ev_msg = await upsert_evidence_message(
                         db,
                         channel_username=channel_name,
@@ -592,6 +717,7 @@ async def process_rows(
                         media_path=validated_img_str,
                         image_phash=_image_phash(validated_path),
                         forwarded_from=(str(row["forwarded_from"]).strip()[:256] if row.get("forwarded_from") else None),
+                        import_batch_id=batch_id,
                         created_at=created_at,
                         source=default_source,
                     )

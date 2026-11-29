@@ -138,6 +138,7 @@ async def _migrate_sqlite_columns(conn) -> None:
             ("ocr_skip_reason", "VARCHAR(32)"),
             ("image_phash", "VARCHAR(64)"),
             ("forwarded_from", "VARCHAR(256)"),
+            ("import_batch_id", "INTEGER"),
         ]:
             if col_name not in existing_msg_cols:
                 await conn.exec_driver_sql(f"ALTER TABLE messages ADD COLUMN {col_name} {col_type}")

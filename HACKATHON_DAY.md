@@ -129,6 +129,10 @@ cd backend
 set DATABASE_URL=sqlite+aiosqlite:///../data/local/ps02_demo/ps02_demo.db
 set TESTING=1
 set DISABLE_BACKGROUND_TASKS=1
+rem REQUIRED for CSV re-imports: where image_attachment paths resolve
+set IMPORT_MEDIA_ROOT=..\data\local\ps02_demo\02_social_media
+rem OCR cache: repeat imports skip the slow EasyOCR pass
+set TELEMONITOR_OCR_CACHE=..\data\local\ps02_demo\ocr_cache.json
 python -m uvicorn app.main:app --port 8000
 # second terminal
 cd frontend && node vite-runner.mjs dev

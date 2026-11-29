@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import logging
 import re
@@ -13,7 +14,7 @@ from telethon.tl.types import Channel, Chat
 
 from app.classifiers.classifier import classify
 from app.core.config import settings
-from app.collectors.import_handler import _cached_ocr, _image_phash
+from app.collectors.import_handler import _cached_ocr_bytes, _image_phash_bytes
 from app.db.crud import (
     upsert_channel,
     upsert_evidence_message,
@@ -22,7 +23,7 @@ from app.db.crud import (
 from app.db.database import get_session
 from app.db.models import ChannelScanResult, ScanJob
 from app.extractors.identifier_extractor import extract
-from app.services.evidence_hashing import compute_media_hash
+from app.services.evidence_hashing import compute_media_hash_bytes
 from app.services.pivot_service import extract_pivot_candidates, save_pivot_candidates
 from app.services.scoring_service import compute_composite_score, save_channel_score
 
@@ -195,6 +196,7 @@ async def _run_scan_job(
                     mode=mode,
                     deep=True,
                 )
+                await _bump_job(total_channels_found=1)
             except FloodWaitError as fwe:
                 logger.warning("FloodWait scanning @%s — sleeping %ds", slug, fwe.seconds)
                 await asyncio.sleep(fwe.seconds + 5)
@@ -228,6 +230,7 @@ async def _run_scan_job(
                                 mode=mode,
                                 deep=True,
                             )
+                            await _bump_job(total_channels_found=1)
                             await asyncio.sleep(SCAN_RATE_LIMIT_SECONDS)
                             continue
                     except FloodWaitError as fwe:
@@ -372,6 +375,7 @@ async def _scan_one_channel(
     already_monitored = existing_ch is not None and existing_ch.is_active
 
     scores: List[float] = []
+    flagged_scores: List[float] = []
     high_count = 0
     medium_count = 0
     category_counter: Counter = Counter()
@@ -397,11 +401,9 @@ async def _scan_one_channel(
     try:
         ocr_budget = SCAN_OCR_MAX_IMAGES
         max_seen_msg_id = 0
-        media_dir: Optional[Path] = None
-        username_slug = re.sub(r"[^A-Za-z0-9_-]", "", username)[:40] or "chan"
 
-        # Collect messages and download bounded photos first so pagination never
-        # stalls waiting on synchronous OCR inference.
+        # Collect messages and download bounded photos into RAM first so pagination never
+        # stalls waiting on OCR inference and no scan image files are left on disk.
         collected_msgs: List[Dict[str, Any]] = []
         async for msg in client.iter_messages(username, limit=SCAN_MESSAGES_PER_CHANNEL):
             raw_msg_id = getattr(msg, "id", None)
@@ -409,7 +411,7 @@ async def _scan_one_channel(
                 max_seen_msg_id = raw_msg_id
             text = (getattr(msg, "message", None) or "").strip()
             photo = getattr(msg, "photo", None)
-            media_path: Optional[str] = None
+            image_bytes: Optional[bytes] = None
             media_hash: Optional[str] = None
             phash: Optional[str] = None
 
@@ -418,16 +420,13 @@ async def _scan_one_channel(
             if photo is not None and ocr_budget > 0 and not text_has_rich_context:
                 ocr_budget -= 1
                 try:
-                    if media_dir is None:
-                        media_dir = Path(settings.IMPORT_MEDIA_ROOT).resolve() / "scan_media" / username_slug
-                        media_dir.mkdir(parents=True, exist_ok=True)
-                    downloaded = await client.download_media(
-                        msg, file=str(media_dir / str(getattr(msg, "id", "img")))
-                    )
-                    if downloaded:
-                        media_path = str(downloaded)
-                        media_hash = compute_media_hash(downloaded)
-                        phash = _image_phash(downloaded)
+                    buf = io.BytesIO()
+                    await client.download_media(msg, file=buf)
+                    raw_bytes = buf.getvalue()
+                    if raw_bytes:
+                        image_bytes = raw_bytes
+                        media_hash = compute_media_hash_bytes(image_bytes)
+                        phash = _image_phash_bytes(image_bytes)
                 except FloodWaitError:
                     raise
                 except Exception as exc:
@@ -436,22 +435,24 @@ async def _scan_one_channel(
             collected_msgs.append({
                 "msg": msg,
                 "text": text,
-                "media_path": media_path,
+                "image_bytes": image_bytes,
                 "media_hash": media_hash,
                 "phash": phash,
                 "ocr_text": None,
             })
 
-        # Run OCR concurrently (bounded) across downloaded images.
-        ocr_items = [item for item in collected_msgs if item["media_path"] is not None]
+        # Run OCR concurrently (bounded) across in-memory images, freeing buffers immediately.
+        ocr_items = [item for item in collected_msgs if item["image_bytes"] is not None]
         if ocr_items:
             sem = asyncio.Semaphore(3)
 
             async def _run_item_ocr(item: Dict[str, Any]) -> None:
                 async with sem:
                     try:
-                        res = await _cached_ocr(Path(item["media_path"]), item["media_hash"])
-                        item["ocr_text"] = (res or "").strip() or None
+                        img_bytes = item.get("image_bytes")
+                        if img_bytes:
+                            res = await _cached_ocr_bytes(img_bytes, item["media_hash"])
+                            item["ocr_text"] = (res or "").strip() or None
                     except Exception as exc:
                         logger.debug(
                             "Media OCR failed for @%s msg=%s: %s",
@@ -459,6 +460,8 @@ async def _scan_one_channel(
                             getattr(item["msg"], "id", "?"),
                             exc,
                         )
+                    finally:
+                        item["image_bytes"] = None
 
             await asyncio.gather(*(_run_item_ocr(item) for item in ocr_items))
 
@@ -466,7 +469,6 @@ async def _scan_one_channel(
             msg = item["msg"]
             text = item["text"]
             ocr_text = item["ocr_text"]
-            media_path = item["media_path"]
             media_hash = item["media_hash"]
             phash = item["phash"]
 
@@ -476,6 +478,8 @@ async def _scan_one_channel(
 
             r = classify(combined_text)
             scores.append(r.score)
+            if r.is_flagged:
+                flagged_scores.append(r.score)
 
             if r.risk_level == "HIGH":
                 high_count += 1
@@ -541,13 +545,17 @@ async def _scan_one_channel(
                 })
 
             # Collect evidence for messages above threshold (Requirements: 3.1)
-            if r.score >= 0.3:
+            # Evidence policy: deep scans capture EVERY classified message —
+            # links, phones and contact infrastructure in low-score posts are
+            # exactly what investigators need. Discovery scans stay light
+            # (score >= 0.3) to keep breadth-first runs fast.
+            if deep or r.score >= 0.3:
                 message_id = getattr(msg, "id", None)
                 pending_evidence.append({
                     "telegram_message_id": message_id,
                     "raw_text": text,
                     "ocr_text": ocr_text,
-                    "media_path": media_path,
+                    "media_path": None,  # photos stay in RAM; hash identifies the media
                     "media_hash": media_hash,
                     "phash": phash,
                     "identifiers": json.dumps(msg_idents),
@@ -572,6 +580,14 @@ async def _scan_one_channel(
     messages_scanned = len(scores)
     flagged_count = high_count + medium_count
     avg_score = round(sum(scores) / len(scores), 4) if scores else 0.0
+    # Label decisions use the flagged-message average: the mean over ALL
+    # messages dilutes on deep scans (mostly-benign chatter drags a
+    # trafficking channel's average toward 0), so channels with several
+    # HIGH intercepts still displayed LOW.
+    flagged_avg = (
+        round(sum(flagged_scores) / len(flagged_scores), 4)
+        if flagged_scores else avg_score
+    )
 
     # Determine channel-level risk and severity tier
     from app.classifiers.classifier import CRITICAL_CATEGORIES, HIGH_CATEGORIES, PETTY_CATEGORIES
@@ -588,24 +604,24 @@ async def _scan_one_channel(
         and all(c in PETTY_CATEGORIES for c in top_categories)
     )
 
-    if any(c in CRITICAL_CATEGORIES for c in top_categories) and avg_score >= _med_min:
+    if any(c in CRITICAL_CATEGORIES for c in top_categories) and flagged_avg >= _med_min:
         channel_severity = "CRITICAL"
         channel_risk = "HIGH"
     elif any(c in HIGH_CATEGORIES for c in top_categories):
         channel_severity = "HIGH"
-        if avg_score >= _high_min and high_count >= 2:
+        if flagged_avg >= _high_min and high_count >= 2:
             channel_risk = "HIGH"
-        elif avg_score >= _med_min and (high_count >= 1 or medium_count >= 3):
+        elif flagged_avg >= _med_min and (high_count >= 1 or medium_count >= 3):
             channel_risk = "MEDIUM"
         else:
             channel_risk = "LOW"
     elif _only_petty:
         channel_severity = "PETTY"
         channel_risk = "LOW"
-    elif avg_score >= _high_min and high_count >= 2:
+    elif flagged_avg >= _high_min and high_count >= 2:
         channel_severity = "MEDIUM"
         channel_risk = "HIGH"
-    elif avg_score >= _med_min and (high_count >= 1 or medium_count >= 3):
+    elif flagged_avg >= _med_min and (high_count >= 1 or medium_count >= 3):
         channel_severity = "MEDIUM"
         channel_risk = "MEDIUM"
     else:
@@ -614,11 +630,11 @@ async def _scan_one_channel(
 
     top_identifiers = [
         {"type": t, "value": v}
-        for (t, v), _ in identifier_counter.most_common(15)
+        for (t, v), _ in identifier_counter.most_common(40)
     ]
-    # Keep top 12 sample messages by score
+    # Keep top 40 sample messages by score
     sample_msgs.sort(key=lambda x: x["score"], reverse=True)
-    sample_msgs = sample_msgs[:12]
+    sample_msgs = sample_msgs[:40]
 
     connected_nodes_dict = {
         "channels": sorted(list(connected_channels))[:20],
@@ -729,7 +745,7 @@ async def _scan_one_channel(
                     media_hash=ev.get("media_hash"),
                     normalised_text=ev["normalised_text"],
                     message_timestamp=ev.get("message_timestamp"),
-                    ocr_outcome="success" if ev.get("ocr_text") else ("skipped" if ev.get("media_path") else "not_applicable"),
+                    ocr_outcome="success" if ev.get("ocr_text") else ("skipped" if ev.get("media_hash") else "not_applicable"),
                 )
                 obs = await insert_evidence_observation(
                     db,

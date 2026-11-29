@@ -16,6 +16,7 @@ Devanagari digits (०-९) in OCR output are normalised to ASCII (0-9).
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import re
 from pathlib import Path
@@ -190,10 +191,16 @@ def _resize_to_max_edge(rgb: Image.Image, max_edge: int) -> Image.Image:
     )
 
 
-def _run_pass_hi(image_path: str, reader_hi) -> str:
-    with Image.open(image_path) as im:
-        rgb = _resize_to_max_edge(im.convert("RGB"), _MAX_OCR_EDGE)
-        orig_arr = np.array(rgb)
+def _open_rgb(image_source) -> Image.Image:
+    if hasattr(image_source, "seek"):
+        image_source.seek(0)
+    with Image.open(image_source) as im:
+        return im.convert("RGB")
+
+
+def _run_pass_hi(image_source, reader_hi) -> str:
+    rgb = _resize_to_max_edge(_open_rgb(image_source), _MAX_OCR_EDGE)
+    orig_arr = np.array(rgb)
     tokens = reader_hi.readtext(
         orig_arr,
         detail=0,
@@ -204,20 +211,19 @@ def _run_pass_hi(image_path: str, reader_hi) -> str:
     return " ".join(str(t) for t in tokens).strip()
 
 
-def _run_pass_en_sharp(image_path: str, reader_en) -> str:
-    with Image.open(image_path) as im:
-        rgb = im.convert("RGB")
-        longest = max(rgb.width, rgb.height)
-        if longest < 1100:
-            scale = min(1.5, _MAX_SHARP_EDGE / float(max(1, longest)))
-            up = rgb.resize(
-                (int(rgb.width * scale), int(rgb.height * scale)),
-                Image.Resampling.LANCZOS,
-            )
-        else:
-            up = _resize_to_max_edge(rgb, _MAX_SHARP_EDGE)
-        sharp = ImageEnhance.Contrast(up.filter(ImageFilter.SHARPEN)).enhance(1.5)
-        sharp_arr = np.array(sharp)
+def _run_pass_en_sharp(image_source, reader_en) -> str:
+    rgb = _open_rgb(image_source)
+    longest = max(rgb.width, rgb.height)
+    if longest < 1100:
+        scale = min(1.5, _MAX_SHARP_EDGE / float(max(1, longest)))
+        up = rgb.resize(
+            (int(rgb.width * scale), int(rgb.height * scale)),
+            Image.Resampling.LANCZOS,
+        )
+    else:
+        up = _resize_to_max_edge(rgb, _MAX_SHARP_EDGE)
+    sharp = ImageEnhance.Contrast(up.filter(ImageFilter.SHARPEN)).enhance(1.5)
+    sharp_arr = np.array(sharp)
     tokens = reader_en.readtext(
         sharp_arr,
         detail=0,
@@ -226,6 +232,39 @@ def _run_pass_en_sharp(image_path: str, reader_en) -> str:
         mag_ratio=1.0,
     )
     return " ".join(str(t) for t in tokens).strip()
+
+
+async def _extract_text_from_source(image_source, source_label: str) -> Optional[str]:
+    """Shared GPU two-pass adaptive OCR pipeline for file paths and in-memory streams."""
+    reader_hi = await _get_reader_hi()
+    if reader_hi is None:
+        return None
+
+    try:
+        loop = asyncio.get_running_loop()
+        hi_raw = await loop.run_in_executor(None, lambda: _run_pass_hi(image_source, reader_hi))
+        norm_hi = _normalise_ocr_text(hi_raw) if hi_raw else ""
+
+        if _should_skip_en_retry(norm_hi):
+            logger.debug("OCR single-pass extracted %d chars from %s", len(norm_hi), source_label)
+            return norm_hi
+
+        reader_en = await _get_reader_en()
+        parts: List[str] = [hi_raw] if hi_raw else []
+        if reader_en is not None:
+            en_raw = await loop.run_in_executor(None, lambda: _run_pass_en_sharp(image_source, reader_en))
+            if en_raw and en_raw not in parts:
+                parts.append(en_raw)
+
+        if not parts:
+            return None
+        merged = _normalise_ocr_text(" ".join(parts))
+        if merged:
+            logger.debug("OCR two-pass extracted %d chars from %s", len(merged), source_label)
+        return merged or None
+    except Exception as exc:
+        logger.warning("OCR failed for %s: %s", source_label, exc)
+        return None
 
 
 async def extract_text_from_image(image_path: str) -> Optional[str]:
@@ -243,32 +282,15 @@ async def extract_text_from_image(image_path: str) -> Optional[str]:
     if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif"}:
         return None
 
-    reader_hi = await _get_reader_hi()
-    if reader_hi is None:
+    return await _extract_text_from_source(str(p), p.name)
+
+
+async def extract_text_from_bytes(image_bytes: bytes) -> Optional[str]:
+    """
+    Run the same GPU-enabled adaptive OCR pipeline on in-memory image bytes
+    (no temp files written to disk).
+    """
+    if not image_bytes:
         return None
 
-    try:
-        loop = asyncio.get_running_loop()
-        hi_raw = await loop.run_in_executor(None, lambda: _run_pass_hi(str(p), reader_hi))
-        norm_hi = _normalise_ocr_text(hi_raw) if hi_raw else ""
-
-        if _should_skip_en_retry(norm_hi):
-            logger.debug("OCR single-pass extracted %d chars from %s", len(norm_hi), p.name)
-            return norm_hi
-
-        reader_en = await _get_reader_en()
-        parts: List[str] = [hi_raw] if hi_raw else []
-        if reader_en is not None:
-            en_raw = await loop.run_in_executor(None, lambda: _run_pass_en_sharp(str(p), reader_en))
-            if en_raw and en_raw not in parts:
-                parts.append(en_raw)
-
-        if not parts:
-            return None
-        merged = _normalise_ocr_text(" ".join(parts))
-        if merged:
-            logger.debug("OCR two-pass extracted %d chars from %s", len(merged), p.name)
-        return merged or None
-    except Exception as exc:
-        logger.warning("OCR failed for %s: %s", image_path, exc)
-        return None
+    return await _extract_text_from_source(io.BytesIO(image_bytes), "in-memory image")

@@ -23,10 +23,10 @@ Requirements: 1, 5, 14.1, 14.2, 14.3, 15.1, 15.2, 15.3
 
 from __future__ import annotations
 
+import io
 import json
 import logging
-from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from telethon import TelegramClient
 from telethon.sessions import SQLiteSession
@@ -47,20 +47,26 @@ from app.db.crud import (
     upsert_evidence_message,
 )
 from app.db.database import get_session
+from app.collectors.import_handler import _cached_ocr_bytes
 from app.db.models import Alert, Identifier, Message
 from app.extractors.identifier_extractor import extract, is_contact_identifier
-from app.extractors.ocr import extract_text_from_image
 from app.services.evidence_hashing import (
     compute_evidence_hash,
-    compute_media_hash,
+    compute_media_hash_bytes,
     compute_observation_hash,
     compute_original_text_hash,
 )
 
 logger = logging.getLogger(__name__)
 
-MEDIA_DIR = Path("./media")
-MEDIA_DIR.mkdir(exist_ok=True)
+
+def _is_image(tg_msg: TelegramMessage) -> bool:
+    """Photos and image documents only — videos and other files are never pulled into RAM."""
+    if getattr(tg_msg, "photo", None):
+        return True
+    doc = getattr(tg_msg, "document", None)
+    return bool(doc and str(getattr(doc, "mime_type", "") or "").startswith("image/"))
+
 
 # Poll tier → interval in seconds (Requirement 14.1)
 POLL_INTERVALS = {
@@ -151,21 +157,21 @@ class TelegramCollector:
         poll_tier = getattr(channel_row, "poll_tier", "LOW") or "LOW"
         error_state = getattr(channel_row, "error_state", False) or False
 
-        media_path: Optional[str] = None
+        m_hash: Optional[str] = None
         ocr_text: Optional[str] = None
         ocr_skip_reason: Optional[str] = None
 
-        if has_media:
+        if has_media and _is_image(tg_msg):
             if poll_tier in ("HIGH", "MEDIUM") and not error_state:
-                # Requirement 15.1: perform OCR only when tier warrants it
-                media_path = await self._download_media(tg_msg, channel_row.username)
-                if media_path:
-                    ocr_text = await extract_text_from_image(media_path)
-                    if ocr_text:
-                        logger.debug(
-                            "OCR on %s/%d: %d chars",
-                            channel_row.username, tg_msg.id, len(ocr_text),
-                        )
+                # Requirement 15.1: perform OCR only when tier warrants it.
+                # The image is downloaded into RAM and OCR'd there — nothing
+                # is written to local storage; its SHA-256 hash is the evidence.
+                ocr_text, m_hash = await self._ocr_media(tg_msg)
+                if ocr_text:
+                    logger.debug(
+                        "OCR on %s/%d: %d chars",
+                        channel_row.username, tg_msg.id, len(ocr_text),
+                    )
             else:
                 # Requirement 15.2 / 15.3: skip OCR — record reason
                 ocr_skip_reason = (
@@ -183,15 +189,6 @@ class TelegramCollector:
 
         result = classify(combined)
         orig_text_hash = compute_original_text_hash(text)
-        m_hash = compute_media_hash(media_path) if media_path else None
-
-        # If not flagged, delete media to save space (keep only flagged)
-        if not result.is_flagged and media_path:
-            try:
-                Path(media_path).unlink(missing_ok=True)
-            except Exception:
-                pass
-            media_path = None
 
         ev_hash = compute_evidence_hash(
             source_platform="telegram",
@@ -210,7 +207,7 @@ class TelegramCollector:
         ocr_status = (
             "success" if ocr_text
             else "skipped" if ocr_skip_reason
-            else ("failed" if has_media and media_path else "not_applicable")
+            else ("failed" if has_media and m_hash else "not_applicable")
         )
 
         new_msg = Message(
@@ -228,7 +225,6 @@ class TelegramCollector:
             ocr_status=ocr_status,
             ocr_skip_reason=ocr_skip_reason,
             has_media=has_media,
-            media_path=media_path,
             created_at=tg_msg.date,
             source="telegram",
         )
@@ -267,7 +263,6 @@ class TelegramCollector:
                     message_timestamp=tg_msg.date,
                     raw_text=text,
                     ocr_text=ocr_text,
-                    media_path=media_path,
                     media_hash=m_hash,
                     ocr_outcome=ocr_status,
                     ocr_skip_reason=ocr_skip_reason,
@@ -324,7 +319,6 @@ class TelegramCollector:
                         raw_text=tg_msg.message or "",
                         ocr_text=ocr_text,
                         normalised_text=result.normalised_text,
-                        media_path=media_path,
                         media_hash=m_hash,
                         ocr_outcome=ocr_status,
                         ocr_skip_reason=ocr_skip_reason,
@@ -376,15 +370,22 @@ class TelegramCollector:
                     " [OCR]" if ocr_text else "",
                 )
 
-    async def _download_media(self, tg_msg: TelegramMessage, channel_username: str) -> Optional[str]:
+    async def _ocr_media(self, tg_msg: TelegramMessage) -> Tuple[Optional[str], Optional[str]]:
+        """
+        Download an image into RAM, hash its bytes and OCR it there. Nothing
+        is written to local storage. Returns (ocr_text, media_hash).
+        """
         try:
-            channel_dir = MEDIA_DIR / channel_username
-            channel_dir.mkdir(parents=True, exist_ok=True)
-            path = await self.client.download_media(tg_msg, file=str(channel_dir))
-            return str(path) if path else None
+            buf = io.BytesIO()
+            await self.client.download_media(tg_msg, file=buf)
+            image_bytes = buf.getvalue()
         except Exception as exc:
             logger.debug("Media download failed: %s", exc)
-            return None
+            return None, None
+        if not image_bytes:
+            return None, None
+        media_hash = compute_media_hash_bytes(image_bytes)
+        return await _cached_ocr_bytes(image_bytes, media_hash), media_hash
 
 
 _collector: Optional[TelegramCollector] = None
