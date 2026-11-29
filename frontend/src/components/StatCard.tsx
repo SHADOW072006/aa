@@ -7,15 +7,22 @@ interface Props {
   icon?: React.ReactNode;
 }
 
-export default function StatCard({ label, value, sub, color = "text-white", accent, icon }: Props) {
+export default function StatCard({
+  label,
+  value,
+  sub,
+  color = "text-slate-900",
+  accent,
+  icon,
+}: Props) {
   return (
-    <div className={`bg-gray-900 border border-gray-800 rounded-xl p-5 ${accent ?? ""}`}>
-      <div className="flex items-center gap-1.5 mb-1">
+    <div className={`tm-card p-4 ${accent ?? ""}`}>
+      <div className="flex items-center gap-1.5 mb-1.5">
         {icon}
-        <p className="text-xs text-gray-500 uppercase tracking-widest">{label}</p>
+        <p className="tm-label">{label}</p>
       </div>
-      <p className={`text-3xl font-bold ${color}`}>{value}</p>
-      {sub && <p className="text-xs text-gray-600 mt-1">{sub}</p>}
+      <p className={`text-2xl font-bold tabular-nums leading-tight ${color}`}>{value}</p>
+      {sub && <p className="text-xs text-slate-500 mt-1">{sub}</p>}
     </div>
   );
 }

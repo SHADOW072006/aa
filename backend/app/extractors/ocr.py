@@ -1,11 +1,14 @@
 """
 OCR extractor — reads text from images in flagged messages.
 
-Uses EasyOCR (pure-Python, no Tesseract binary needed) with multi-variant
-preprocessing:
-1. Bilingual pass (en + hi) on the original image to preserve Devanagari text.
-2. English-focused pass (en) on a 2x upscaled, sharpened, contrast-enhanced
-   variant to recover small punctuation in handles, UPI IDs, URLs, and wallets.
+Uses EasyOCR (pure-Python, no Tesseract binary needed) with an adaptive
+multi-variant pipeline tuned for speed and handle/UPI accuracy:
+1. Fast Pass 1 (en + hi) on a resolution-capped copy (max 1280px edge) with
+   bounded CRAFT canvas size so high-res posters don't stall CPU inference.
+2. Conditional Pass 2 (en) on an upscaled, sharpened, contrast-enhanced variant
+   ONLY when Pass 1 produced sparse text (< 60 chars) and missed actionable
+   identifiers (phones, UPI IDs, handles, wallets, URLs).
+3. Auto-enables CUDA GPU when `torch.cuda.is_available()` is True; otherwise CPU.
 
 Devanagari digits (०-९) in OCR output are normalised to ASCII (0-9).
 """
@@ -26,6 +29,11 @@ logger = logging.getLogger(__name__)
 _reader_hi = None
 _reader_en = None
 _reader_lock = asyncio.Lock()
+_gpu_checked: Optional[bool] = None
+
+# Cap longest dimension before CRAFT detection so 4K posters don't take 10s+ each
+_MAX_OCR_EDGE = 1280
+_MAX_SHARP_EDGE = 1400
 
 _DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
@@ -42,34 +50,100 @@ _DROPPED_SITE_HYPHEN_RE = re.compile(
 )
 
 
-async def _get_readers():
-    """Lazy-load EasyOCR readers (thread-safe)."""
-    global _reader_hi, _reader_en
-    if _reader_hi is not None and _reader_en is not None:
-        return _reader_hi, _reader_en
+def _use_gpu() -> bool:
+    global _gpu_checked
+    if _gpu_checked is not None:
+        return _gpu_checked
+    try:
+        import torch  # type: ignore
+
+        _gpu_checked = bool(torch.cuda.is_available())
+    except Exception:
+        _gpu_checked = False
+    return _gpu_checked
+
+
+def get_ocr_status() -> dict:
+    """Return runtime OCR capability and device status for /health diagnostics."""
+    try:
+        import easyocr  # type: ignore  # noqa: F401
+        easyocr_installed = True
+    except ImportError:
+        easyocr_installed = False
+
+    gpu = _use_gpu() if easyocr_installed else False
+    device_name: Optional[str] = None
+    if gpu:
+        try:
+            import torch  # type: ignore
+
+            device_name = torch.cuda.get_device_name(0)
+        except Exception:
+            device_name = "cuda"
+
+    return {
+        "enabled": easyocr_installed,
+        "device": "cuda" if gpu else ("cpu" if easyocr_installed else "disabled"),
+        "gpu_name": device_name,
+        "reader_warm": _reader_hi is not None,
+    }
+
+
+async def _get_reader_hi():
+    """Lazy-load bilingual EasyOCR reader (en + hi) under lock."""
+    global _reader_hi
+    if _reader_hi is not None:
+        return _reader_hi
     async with _reader_lock:
-        if _reader_hi is not None and _reader_en is not None:
-            return _reader_hi, _reader_en
+        if _reader_hi is not None:
+            return _reader_hi
         try:
             import easyocr  # type: ignore
 
-            loop = asyncio.get_event_loop()
-            if _reader_hi is None:
-                _reader_hi = await loop.run_in_executor(
-                    None,
-                    lambda: easyocr.Reader(["en", "hi"], gpu=False, verbose=False),
-                )
-            if _reader_en is None:
-                _reader_en = await loop.run_in_executor(
-                    None,
-                    lambda: easyocr.Reader(["en"], gpu=False, verbose=False),
-                )
-            logger.info("EasyOCR readers initialised (en+hi, en)")
+            loop = asyncio.get_running_loop()
+            gpu = _use_gpu()
+            _reader_hi = await loop.run_in_executor(
+                None,
+                lambda: easyocr.Reader(["en", "hi"], gpu=gpu, verbose=False),
+            )
+            logger.info("EasyOCR bilingual reader initialised (en+hi, gpu=%s)", gpu)
         except ImportError:
             logger.warning("easyocr not installed — image OCR disabled")
         except Exception as exc:
-            logger.error("EasyOCR init failed: %s", exc)
-    return _reader_hi, _reader_en
+            logger.error("EasyOCR bilingual init failed: %s", exc)
+    return _reader_hi
+
+
+async def _get_reader_en():
+    """Lazy-load English-only fallback EasyOCR reader only when needed."""
+    global _reader_en
+    if _reader_en is not None:
+        return _reader_en
+    async with _reader_lock:
+        if _reader_en is not None:
+            return _reader_en
+        try:
+            import easyocr  # type: ignore
+
+            loop = asyncio.get_running_loop()
+            gpu = _use_gpu()
+            _reader_en = await loop.run_in_executor(
+                None,
+                lambda: easyocr.Reader(["en"], gpu=gpu, verbose=False),
+            )
+            logger.info("EasyOCR English fallback reader initialised (gpu=%s)", gpu)
+        except ImportError:
+            pass
+        except Exception as exc:
+            logger.error("EasyOCR English init failed: %s", exc)
+    return _reader_en
+
+
+async def _get_readers():
+    """Backward-compatible accessor returning (reader_hi, reader_en)."""
+    hi = await _get_reader_hi()
+    en = await _get_reader_en() if hi is not None else None
+    return hi, en
 
 
 def _normalise_ocr_text(text: str) -> str:
@@ -81,40 +155,84 @@ def _normalise_ocr_text(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _run_multivariant_ocr(image_path: str, reader_hi, reader_en) -> Optional[str]:
+_QUICK_IDENT_RE = re.compile(
+    r"(?:@[a-z0-9_]{3,}|[a-z0-9._-]+@[a-z]{2,}|\+?\d[\d\s-]{8,}\d|https?://|\bt\.me/)",
+    re.IGNORECASE,
+)
+
+
+def _has_actionable_identifier(text: str) -> bool:
+    try:
+        from app.extractors.identifier_extractor import extract as extract_identifiers
+
+        return bool(extract_identifiers(text))
+    except ImportError:
+        return bool(_QUICK_IDENT_RE.search(text))
+
+
+def _should_skip_en_retry(norm_hi: str) -> bool:
+    """Skip expensive sharpened Pass 2 when Pass 1 already yielded clear text or identifiers."""
+    if not norm_hi:
+        return False
+    if len(norm_hi) >= 60:
+        return True
+    return len(norm_hi) >= 20 and _has_actionable_identifier(norm_hi)
+
+
+def _resize_to_max_edge(rgb: Image.Image, max_edge: int) -> Image.Image:
+    longest = max(rgb.width, rgb.height)
+    if longest <= max_edge:
+        return rgb
+    ratio = max_edge / float(longest)
+    return rgb.resize(
+        (max(1, int(rgb.width * ratio)), max(1, int(rgb.height * ratio))),
+        Image.Resampling.LANCZOS,
+    )
+
+
+def _run_pass_hi(image_path: str, reader_hi) -> str:
+    with Image.open(image_path) as im:
+        rgb = _resize_to_max_edge(im.convert("RGB"), _MAX_OCR_EDGE)
+        orig_arr = np.array(rgb)
+    tokens = reader_hi.readtext(
+        orig_arr,
+        detail=0,
+        paragraph=False,
+        canvas_size=_MAX_OCR_EDGE,
+        mag_ratio=1.0,
+    )
+    return " ".join(str(t) for t in tokens).strip()
+
+
+def _run_pass_en_sharp(image_path: str, reader_en) -> str:
     with Image.open(image_path) as im:
         rgb = im.convert("RGB")
-        orig_arr = np.array(rgb)
-        scale = 1.5 if max(rgb.width, rgb.height) < 1100 else 1.0
-        if scale > 1.0:
-            up = rgb.resize((int(rgb.width * scale), int(rgb.height * scale)), Image.Resampling.LANCZOS)
+        longest = max(rgb.width, rgb.height)
+        if longest < 1100:
+            scale = min(1.5, _MAX_SHARP_EDGE / float(max(1, longest)))
+            up = rgb.resize(
+                (int(rgb.width * scale), int(rgb.height * scale)),
+                Image.Resampling.LANCZOS,
+            )
         else:
-            up = rgb
+            up = _resize_to_max_edge(rgb, _MAX_SHARP_EDGE)
         sharp = ImageEnhance.Contrast(up.filter(ImageFilter.SHARPEN)).enhance(1.5)
         sharp_arr = np.array(sharp)
-
-    parts: List[str] = []
-    if reader_hi is not None:
-        hi_tokens = reader_hi.readtext(orig_arr, detail=0, paragraph=False)
-        hi_text = " ".join(str(t) for t in hi_tokens).strip()
-        if hi_text:
-            parts.append(hi_text)
-
-    if reader_en is not None:
-        en_tokens = reader_en.readtext(sharp_arr, detail=0, paragraph=False)
-        en_text = " ".join(str(t) for t in en_tokens).strip()
-        if en_text and en_text not in parts:
-            parts.append(en_text)
-
-    if not parts:
-        return None
-    merged = _normalise_ocr_text(" ".join(parts))
-    return merged if merged else None
+    tokens = reader_en.readtext(
+        sharp_arr,
+        detail=0,
+        paragraph=False,
+        canvas_size=_MAX_OCR_EDGE,
+        mag_ratio=1.0,
+    )
+    return " ".join(str(t) for t in tokens).strip()
 
 
 async def extract_text_from_image(image_path: str) -> Optional[str]:
     """
-    Run multi-variant OCR on a local image file.
+    Run adaptive OCR on a local image file.
+    Pass 1 handles normal Hindi/English posters in one fast pass; Pass 2 runs only
+    when Pass 1 yielded sparse text without extracted identifiers.
     Returns extracted, digit-normalised text joined into a single string, or None on failure.
     """
     p = Path(image_path)
@@ -125,19 +243,32 @@ async def extract_text_from_image(image_path: str) -> Optional[str]:
     if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif"}:
         return None
 
-    reader_hi, reader_en = await _get_readers()
-    if reader_hi is None and reader_en is None:
+    reader_hi = await _get_reader_hi()
+    if reader_hi is None:
         return None
 
     try:
-        loop = asyncio.get_event_loop()
-        text = await loop.run_in_executor(
-            None,
-            lambda: _run_multivariant_ocr(str(p), reader_hi, reader_en),
-        )
-        if text:
-            logger.debug("OCR extracted %d chars from %s", len(text), p.name)
-        return text
+        loop = asyncio.get_running_loop()
+        hi_raw = await loop.run_in_executor(None, lambda: _run_pass_hi(str(p), reader_hi))
+        norm_hi = _normalise_ocr_text(hi_raw) if hi_raw else ""
+
+        if _should_skip_en_retry(norm_hi):
+            logger.debug("OCR single-pass extracted %d chars from %s", len(norm_hi), p.name)
+            return norm_hi
+
+        reader_en = await _get_reader_en()
+        parts: List[str] = [hi_raw] if hi_raw else []
+        if reader_en is not None:
+            en_raw = await loop.run_in_executor(None, lambda: _run_pass_en_sharp(str(p), reader_en))
+            if en_raw and en_raw not in parts:
+                parts.append(en_raw)
+
+        if not parts:
+            return None
+        merged = _normalise_ocr_text(" ".join(parts))
+        if merged:
+            logger.debug("OCR two-pass extracted %d chars from %s", len(merged), p.name)
+        return merged or None
     except Exception as exc:
         logger.warning("OCR failed for %s: %s", image_path, exc)
         return None

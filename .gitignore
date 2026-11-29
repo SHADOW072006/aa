@@ -15,6 +15,8 @@ backend/backups/
 monitor_session*
 *.session
 *.session-journal
+*.session-shm
+*.session-wal
 
 # Collected media, exports, reports & local analyst overlays
 media/

@@ -1,47 +1,65 @@
-import { useEffect, useState, useRef } from "react";
+import { useState, useEffect, useMemo } from "react";
 import CytoscapeComponent from "react-cytoscapejs";
 import type { Core } from "cytoscape";
 import {
-  X,
+  Activity,
+  AtSign,
+  Check,
+  Coins,
+  Copy,
+  CreditCard,
+  Eye,
   FileDown,
-  ExternalLink,
+  Fingerprint,
+  Forward,
+  Globe,
+  Link2,
+  Maximize2,
+  Network,
+  Phone,
+  Plus,
+  RefreshCw,
+  Share2,
   ShieldAlert,
   ShieldCheck,
-  Flame,
-  AlertTriangle,
-  CheckCircle,
-  Share2,
-  Copy,
-  Check,
-  Phone,
-  CreditCard,
-  AtSign,
-  Globe,
-  Coins,
-  Eye,
-  Send,
+  Trash2,
   Users,
+  X,
   ZoomIn,
   ZoomOut,
-  Maximize2,
-  RefreshCw,
-  Info,
 } from "lucide-react";
 import {
-  fetchChannelDetails,
-  fetchChannelNetwork,
-  expandChannelNetwork,
-  getChannelPdfUrl,
-  downloadAuthenticatedPdf,
   addChannel,
   deleteChannel,
+  downloadAuthenticatedPdf,
+  expandChannelNetwork,
+  fetchChannelDetails,
+  fetchChannelNetwork,
+  fetchChannels,
+  getChannelChainPdfUrl,
   getChannelHealth,
+  getChannelPdfUrl,
 } from "../api/client";
-import type { ChannelDetails, ChannelNetworkData, NetworkExpandResult } from "../api/client";
-import ScoreBreakdownPanel from "./ScoreBreakdownPanel";
+import type {
+  ChannelDetails,
+  ChannelHealth,
+  ChannelNetworkData,
+  NetworkExpandResult,
+} from "../api/client";
+import {
+  formatCategory,
+  formatDateTime,
+  formatEnumLabel,
+  formatIdentType,
+  formatProvenance,
+  formatRelativeTime,
+  stripChannelPrefix,
+} from "../utils/formatters";
+import HighlightedText from "./HighlightedText";
+import ScoreBreakdownPanel, { type ScoreBreakdownData } from "./ScoreBreakdownPanel";
 
 interface Props {
-  usernameOrId: string | number | null;
+  usernameOrId: string;
   onClose: () => void;
   onWatchStatusChange?: () => void;
 }
@@ -50,436 +68,607 @@ const CY_MODAL_STYLESHEET = [
   {
     selector: "node",
     style: {
-      "background-color": "data(color)",
       label: "data(label)",
-      color: "#f8fafc",
+      color: "#1e293b",
       "font-size": "10px",
+      "font-family": "'IBM Plex Mono', monospace",
+      "font-weight": 500,
       "text-valign": "bottom",
       "text-margin-y": "5px",
-      width: "data(degree)",
-      height: "data(degree)",
-      "min-width": 18,
-      "min-height": 18,
-      "max-width": 46,
-      "max-height": 46,
-      "font-weight": "bold",
+      "text-background-color": "#ffffff",
+      "text-background-opacity": 0.9,
+      "text-background-padding": "2px",
+      "text-background-shape": "roundrectangle",
+      width: 24,
+      height: 24,
+      "border-width": 2,
+      "border-color": "#ffffff",
+    },
+  },
+  {
+    selector: 'node[type = "channel"]',
+    style: {
+      "background-color": "#be185d",
+      width: 30,
+      height: 30,
     },
   },
   {
     selector: "node[?is_root]",
     style: {
+      "background-color": "#16325b",
+      width: 40,
+      height: 40,
       "border-width": 3,
-      "border-color": "#ffffff",
-      "font-size": "12px",
+      "border-color": "#f59e0b",
+      "font-weight": 700,
+    },
+  },
+  {
+    selector: 'node[type = "handle"]',
+    style: {
+      "background-color": "#6d28d9",
+    },
+  },
+  {
+    selector: 'node[type = "upi"]',
+    style: {
+      "background-color": "#ea580c",
+    },
+  },
+  {
+    selector: 'node[type = "phone"]',
+    style: {
+      "background-color": "#dc2626",
+    },
+  },
+  {
+    selector: 'node[type ^= "wallet"]',
+    style: {
+      "background-color": "#0284c7",
     },
   },
   {
     selector: "edge",
     style: {
-      width: 1.5,
-      "line-color": "#475569",
-      "curve-style": "bezier",
-      opacity: 0.7,
+      width: 1.75,
+      "line-color": "#cbd5e1",
+      "target-arrow-color": "#94a3b8",
       "target-arrow-shape": "triangle",
-      "target-arrow-color": "#475569",
-      "arrow-scale": 0.8,
+      "curve-style": "bezier",
     },
   },
   {
     selector: "node:selected",
     style: {
       "border-width": 3,
-      "border-color": "#38bdf8",
-      "background-color": "#0284c7",
+      "border-color": "#0f172a",
     },
   },
 ];
 
-export default function ChannelDetailModal({ usernameOrId, onClose, onWatchStatusChange }: Props) {
-  const [activeTab, setActiveTab] = useState<"dossier" | "network" | "evidence" | "score">("dossier");
+function uniqueClean(values: Array<string | null | undefined>, exclude?: string): string[] {
+  const out = new Set<string>();
+  const ex = exclude ? stripChannelPrefix(exclude).toLowerCase() : "";
+  for (const raw of values) {
+    if (!raw) continue;
+    const cleaned = stripChannelPrefix(String(raw));
+    if (!cleaned) continue;
+    if (ex && cleaned.toLowerCase() === ex) continue;
+    out.add(cleaned);
+  }
+  return Array.from(out);
+}
+
+export default function ChannelDetailModal({
+  usernameOrId,
+  onClose,
+  onWatchStatusChange,
+}: Props) {
+  const [target, setTarget] = useState(usernameOrId);
+  const [activeTab, setActiveTab] = useState<"dossier" | "network" | "evidence" | "score">(
+    "dossier"
+  );
   const [details, setDetails] = useState<ChannelDetails | null>(null);
   const [network, setNetwork] = useState<ChannelNetworkData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [watching, setWatching] = useState(false);
+  const [watchedChannelId, setWatchedChannelId] = useState<number | null>(null);
   const [watchLoading, setWatchLoading] = useState(false);
-  const [selectedGraphNode, setSelectedGraphNode] = useState<any | null>(null);
+  const [pdfDownloading, setPdfDownloading] = useState<"dossier" | "chain" | null>(null);
+  const [selectedGraphNode, setSelectedGraphNode] = useState<Record<string, unknown> | null>(null);
   const [cyRef, setCyRef] = useState<Core | null>(null);
   const [expandResult, setExpandResult] = useState<NetworkExpandResult | null>(null);
   const [expanding, setExpanding] = useState(false);
-  const [channelScore, setChannelScore] = useState<{
-    composite_score: number;
-    max_message_score: number;
-    high_confidence_message_count: number;
-    distinct_incident_count: number;
-    recency_weight: number;
-    identifier_density: number;
-    valid_pivot_count: number;
-    analyst_confirmation_signal: number;
-    scored_at?: string;
-  } | null>(null);
+  const [channelScore, setChannelScore] = useState<ScoreBreakdownData | null>(null);
+  const [health, setHealth] = useState<ChannelHealth | null>(null);
   const [scoreLoading, setScoreLoading] = useState(false);
 
   useEffect(() => {
-    if (!usernameOrId) return;
-    let isMounted = true;
-    setLoading(true);
-    setError(null);
-    setExpandResult(null);
-
-    Promise.all([
-      fetchChannelDetails(usernameOrId),
-      fetchChannelNetwork(usernameOrId).catch(() => null),
-    ])
-      .then(([det, net]) => {
-        if (!isMounted) return;
-        setDetails(det);
-        setNetwork(net);
-        setWatching(det.is_monitored);
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (!isMounted) return;
-        setError(err?.response?.data?.detail ?? "Failed to load channel intelligence");
-        setLoading(false);
-      });
-
-    return () => {
-      isMounted = false;
-    };
+    setTarget(usernameOrId);
   }, [usernameOrId]);
 
-  const handleCopy = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      setLoading(true);
+      setError(null);
+      setChannelScore(null);
+      setHealth(null);
+      setSelectedGraphNode(null);
+      setExpandResult(null);
+      try {
+        const [d, n] = await Promise.all([
+          fetchChannelDetails(target),
+          fetchChannelNetwork(target).catch(() => null),
+        ]);
+        if (cancelled) return;
+        setDetails(d);
+        setNetwork(n);
+        setWatching(Boolean(d.is_monitored));
+        setWatchedChannelId(d.channel_id ?? null);
+      } catch (err: unknown) {
+        if (!cancelled) {
+          const e = err as { response?: { data?: { detail?: string } }; message?: string };
+          setError(
+            e?.response?.data?.detail ?? e?.message ?? "Failed to load channel intelligence profile."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [target]);
+
+  const handleCopy = (val: string, key: string) => {
+    void navigator.clipboard?.writeText(val);
     setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1800);
+    setTimeout(() => setCopiedKey(null), 1600);
   };
 
   const handleToggleWatch = async () => {
     if (!details) return;
     setWatchLoading(true);
     try {
-      if (watching && details.channel_id) {
-        await deleteChannel(details.channel_id);
-        setWatching(false);
+      if (watching) {
+        let idToDelete = watchedChannelId ?? details.channel_id;
+        if (!idToDelete) {
+          const all = await fetchChannels();
+          const match = all.find(
+            (c) => c.username.toLowerCase() === details.username.toLowerCase()
+          );
+          idToDelete = match?.id ?? null;
+        }
+        if (idToDelete) {
+          await deleteChannel(idToDelete);
+          setWatching(false);
+          setWatchedChannelId(null);
+          onWatchStatusChange?.();
+        }
       } else {
-        await addChannel(details.username);
+        const created = await addChannel(details.username);
         setWatching(true);
+        setWatchedChannelId(created.id);
+        onWatchStatusChange?.();
       }
-      onWatchStatusChange?.();
-    } catch (e) {
-      console.error(e);
+    } catch (err) {
+      console.error("Failed to update watchlist state:", err);
     } finally {
       setWatchLoading(false);
     }
   };
 
-  const handleExportPdf = () => {
-    if (!usernameOrId) return;
-    const url = getChannelPdfUrl(usernameOrId);
-    void downloadAuthenticatedPdf(url, `telemonitor_${usernameOrId}_dossier.pdf`);
+  const handleDownloadPdf = async (kind: "dossier" | "chain") => {
+    const id = details?.username ?? target;
+    setPdfDownloading(kind);
+    try {
+      const url = kind === "chain" ? getChannelChainPdfUrl(id) : getChannelPdfUrl(id);
+      const filename =
+        kind === "chain"
+          ? `telemonitor_${id}_chain_of_custody.pdf`
+          : `telemonitor_${id}_dossier.pdf`;
+      await downloadAuthenticatedPdf(url, filename);
+    } finally {
+      setPdfDownloading(null);
+    }
   };
 
-  const handleSelectScoreTab = () => {
+  const handleSelectScoreTab = async () => {
     setActiveTab("score");
     if (!details || channelScore !== null) return;
-    const sc = (details as unknown as { score_components?: Record<string, number> }).score_components;
+
+    const sc = details.score_components;
     if (sc && typeof sc.composite_score === "number") {
       setChannelScore({
         composite_score: sc.composite_score,
         max_message_score: sc.max_message_score ?? details.avg_score,
         high_confidence_message_count: sc.high_confidence_message_count ?? details.high_count,
-        distinct_incident_count: sc.distinct_incident_count ?? details.flagged_count,
+        distinct_incident_count: sc.distinct_incident_count ?? details.top_categories.length,
         recency_weight: sc.recency_weight ?? 1.0,
-        identifier_density: sc.identifier_density ?? 0.0,
+        identifier_density: sc.identifier_density ?? 0,
         valid_pivot_count: sc.valid_pivot_count ?? 0,
-        analyst_confirmation_signal: sc.analyst_confirmation_signal ?? 0.0,
+        analyst_confirmation_signal: sc.analyst_confirmation_signal ?? 0,
       });
-      return;
     }
-    if (!details.channel_id) return;
-    setScoreLoading(true);
-    getChannelHealth(details.channel_id)
-      .then(() => {
-        // Build a minimal score object from the channel details avg_score.
-        // A full ChannelScoreComponents endpoint is not yet exposed; use
-        // what we already have from the dossier payload.
-        if (details) {
+
+    if (details.channel_id != null) {
+      setScoreLoading(true);
+      try {
+        const h = await getChannelHealth(details.channel_id);
+        setHealth(h);
+        if (!sc || typeof sc.composite_score !== "number") {
+          const density =
+            details.messages_scanned > 0
+              ? Math.min(1, details.top_identifiers.length / details.messages_scanned)
+              : 0;
           setChannelScore({
             composite_score: details.avg_score,
             max_message_score: details.avg_score,
             high_confidence_message_count: details.high_count,
-            distinct_incident_count: details.flagged_count,
-            recency_weight: 1.0,
-            identifier_density: 0.0,
-            valid_pivot_count: 0,
-            analyst_confirmation_signal: 0.0,
+            distinct_incident_count: details.top_categories.length,
+            recency_weight: h.error_state ? 0.5 : 1.0,
+            identifier_density: density,
+            valid_pivot_count: details.connected_nodes?.channels?.length ?? 0,
+            analyst_confirmation_signal: details.is_scam ? 1.0 : 0.0,
+            scored_at: h.last_poll_attempted_at ?? undefined,
           });
         }
-      })
-      .catch(() => {
-        // Even on health fetch failure, surface available score data.
-        if (details) {
+      } catch {
+        if (!sc || typeof sc.composite_score !== "number") {
+          const density =
+            details.messages_scanned > 0
+              ? Math.min(1, details.top_identifiers.length / details.messages_scanned)
+              : 0;
           setChannelScore({
             composite_score: details.avg_score,
             max_message_score: details.avg_score,
             high_confidence_message_count: details.high_count,
-            distinct_incident_count: details.flagged_count,
+            distinct_incident_count: details.top_categories.length,
             recency_weight: 1.0,
-            identifier_density: 0.0,
-            valid_pivot_count: 0,
-            analyst_confirmation_signal: 0.0,
+            identifier_density: density,
+            valid_pivot_count: details.connected_nodes?.channels?.length ?? 0,
+            analyst_confirmation_signal: details.is_scam ? 1.0 : 0.0,
           });
         }
-      })
-      .finally(() => setScoreLoading(false));
+      } finally {
+        setScoreLoading(false);
+      }
+    } else if (!sc || typeof sc.composite_score !== "number") {
+      const density =
+        details.messages_scanned > 0
+          ? Math.min(1, details.top_identifiers.length / details.messages_scanned)
+          : 0;
+      setChannelScore({
+        composite_score: details.avg_score,
+        max_message_score: details.avg_score,
+        high_confidence_message_count: details.high_count,
+        distinct_incident_count: details.top_categories.length,
+        recency_weight: 1.0,
+        identifier_density: density,
+        valid_pivot_count: details.connected_nodes?.channels?.length ?? 0,
+        analyst_confirmation_signal: details.is_scam ? 1.0 : 0.0,
+      });
+    }
   };
 
-  if (!usernameOrId) return null;
+  // Derive accurate connected categories from BOTH `network.categories` and `network.elements`
+  // so `Linked Channels` never displays 0 when channel nodes exist in the graph.
+  const connectionLists = useMemo(() => {
+    const elemNodes = (network?.elements ?? [])
+      .map((el) => el.data as Record<string, unknown>)
+      .filter((d) => d && !d.source);
+
+    const nodeChannels = elemNodes
+      .filter((d) => d.type === "channel" && !d.is_root)
+      .map((d) => String(d.label ?? d.id ?? ""));
+    const nodeHandles = elemNodes
+      .filter((d) => d.type === "handle")
+      .map((d) => String(d.label ?? d.id ?? ""));
+    const nodeUpis = elemNodes
+      .filter((d) => d.type === "upi")
+      .map((d) => String(d.label ?? d.id ?? ""));
+    const nodePhones = elemNodes
+      .filter((d) => d.type === "phone")
+      .map((d) => String(d.label ?? d.id ?? ""));
+    const nodeWallets = elemNodes
+      .filter((d) => String(d.type ?? "").startsWith("wallet"))
+      .map((d) => String(d.label ?? d.id ?? ""));
+
+    const rootUser = details?.username ?? network?.root_username ?? target;
+
+    return {
+      channels: uniqueClean(
+        [
+          ...(network?.categories?.channels ?? []),
+          ...(details?.connected_nodes?.channels ?? []),
+          ...nodeChannels,
+        ],
+        rootUser
+      ),
+      handles: uniqueClean([
+        ...(network?.categories?.handles ?? []),
+        ...(details?.connected_nodes?.handles ?? []),
+        ...nodeHandles,
+      ]),
+      upis: uniqueClean([
+        ...(network?.categories?.upis ?? []),
+        ...(details?.connected_nodes?.upis ?? []),
+        ...nodeUpis,
+      ]),
+      phones: uniqueClean([
+        ...(network?.categories?.phones ?? []),
+        ...(details?.connected_nodes?.phones ?? []),
+        ...nodePhones,
+      ]),
+      wallets: uniqueClean([
+        ...(network?.categories?.wallets ?? []),
+        ...(details?.connected_nodes?.wallets ?? []),
+        ...nodeWallets,
+      ]),
+    };
+  }, [network, details, target]);
+
+  const cleanUsername = stripChannelPrefix(details?.username ?? target);
+  const rawTitle = details?.title?.trim() ?? "";
+  const cleanTitle =
+    rawTitle && stripChannelPrefix(rawTitle).toLowerCase() !== cleanUsername.toLowerCase()
+      ? rawTitle
+      : `@${cleanUsername}`;
+
+  const connectedNodeTotal =
+    network?.node_count && network.node_count > 1
+      ? network.node_count - 1
+      : connectionLists.channels.length +
+        connectionLists.handles.length +
+        connectionLists.upis.length +
+        connectionLists.phones.length +
+        connectionLists.wallets.length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
       <div
-        className="relative w-full max-w-5xl bg-gray-900 border border-gray-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="bg-white border border-slate-200 rounded-2xl w-full max-w-5xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Channel Intelligence Dossier"
       >
-        {/* Header Bar */}
-        <div className="flex items-start justify-between p-5 border-b border-gray-800 bg-gray-900/90">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 flex items-center justify-center text-white font-bold text-xl shadow-lg shadow-blue-500/10">
-              {details?.title ? details.title[0].toUpperCase() : "@"}
+        {/* Official Navy Modal Header */}
+        <div className="px-6 py-4 bg-navy-900 text-white flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/25 text-white flex items-center justify-center font-bold text-lg shrink-0">
+              {cleanUsername.charAt(0).toUpperCase() || "C"}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg font-bold text-white">
-                  {details ? details.title : `Channel @${usernameOrId}`}
+                <h2 className="font-serif text-lg font-bold text-white truncate max-w-[340px]">
+                  {cleanTitle}
                 </h2>
-                <span className="font-mono text-sm text-blue-400">
-                  @{details?.username ?? usernameOrId}
-                </span>
-
+                {details && (
+                  <span
+                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                      details.risk_level === "HIGH"
+                        ? "bg-red-500/25 text-red-100 border border-red-400/40"
+                        : details.risk_level === "MEDIUM"
+                        ? "bg-amber-500/25 text-amber-100 border border-amber-400/40"
+                        : "bg-emerald-500/25 text-emerald-100 border border-emerald-400/40"
+                    }`}
+                  >
+                    {details.risk_level} Risk
+                  </span>
+                )}
                 {details?.is_verified && (
-                  <span className="bg-blue-500/20 text-blue-400 border border-blue-500/30 text-xs px-2 py-0.5 rounded-full flex items-center gap-1 font-medium">
-                    <CheckCircle size={11} /> Verified
+                  <span className="inline-flex items-center gap-1 text-[10px] bg-blue-500/25 text-blue-100 border border-blue-400/40 px-2 py-0.5 rounded-full">
+                    <ShieldCheck size={11} /> Verified
                   </span>
                 )}
                 {details?.is_scam && (
-                  <span className="bg-red-500/20 text-red-400 border border-red-500/30 text-xs px-2 py-0.5 rounded-full flex items-center gap-1 font-bold">
-                    <ShieldAlert size={11} /> SCAM WARNING
-                  </span>
-                )}
-                {details?.risk_level === "HIGH" && (
-                  <span className="bg-red-500/20 text-red-400 border border-red-500/30 text-xs px-2 py-0.5 rounded-full flex items-center gap-1 font-bold">
-                    <Flame size={12} /> HIGH THREAT
-                  </span>
-                )}
-                {details?.risk_level === "MEDIUM" && (
-                  <span className="bg-yellow-500/20 text-yellow-400 border border-yellow-500/30 text-xs px-2 py-0.5 rounded-full flex items-center gap-1 font-bold">
-                    <AlertTriangle size={12} /> MEDIUM THREAT
+                  <span className="inline-flex items-center gap-1 text-[10px] bg-red-500/25 text-red-100 border border-red-400/40 px-2 py-0.5 rounded-full">
+                    <ShieldAlert size={11} /> Telegram Scam Flag
                   </span>
                 )}
               </div>
-
-              <div className="flex items-center gap-4 mt-1 text-xs text-gray-400">
+              <div className="flex items-center gap-3 text-xs text-slate-300 mt-0.5 flex-wrap">
+                <span className="font-mono text-amber-300">@{cleanUsername}</span>
                 {details?.member_count != null && (
-                  <span className="flex items-center gap-1">
-                    <Users size={12} className="text-gray-500" />
-                    <b>{details.member_count.toLocaleString()}</b> members
+                  <span className="inline-flex items-center gap-1">
+                    <Users size={11} /> {details.member_count.toLocaleString()} members
                   </span>
                 )}
-                {details?.telegram_id && (
-                  <span className="font-mono text-gray-500">ID: {details.telegram_id}</span>
-                )}
-                {details && (
-                  <span className="text-gray-400">
-                    Threat Score:{" "}
-                    <b className="text-white">{(details.avg_score * 100).toFixed(0)}%</b>
+                {details?.telegram_id != null && (
+                  <span className="font-mono text-[11px] text-slate-400">
+                    ID {details.telegram_id}
                   </span>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleExportPdf}
-              title="Download PDF Forensic Dossier"
-              className="bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 text-red-300 text-xs px-3 py-2 rounded-xl flex items-center gap-1.5 font-medium transition-colors"
-            >
-              <FileDown size={14} />
-              Export PDF
-            </button>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {details && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleToggleWatch}
+                  disabled={watchLoading}
+                  className={`text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors flex items-center gap-1.5 ${
+                    watching
+                      ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-100 hover:bg-red-500/25 hover:border-red-400/40 hover:text-red-100"
+                      : "bg-white/10 hover:bg-white/20 border-white/25 text-white"
+                  }`}
+                  title={watching ? "Remove from watchlist" : "Add channel to watchlist"}
+                >
+                  {watching ? <Trash2 size={13} /> : <Plus size={13} />}
+                  {watchLoading ? "Updating..." : watching ? "Untrack" : "Track Channel"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPdf("dossier")}
+                  disabled={pdfDownloading !== null}
+                  className="text-xs font-medium px-3 py-1.5 rounded-lg bg-white text-navy-900 hover:bg-navy-50 transition-colors flex items-center gap-1.5"
+                >
+                  <FileDown size={13} />
+                  {pdfDownloading === "dossier" ? "Generating..." : "Dossier PDF"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPdf("chain")}
+                  disabled={pdfDownloading !== null}
+                  className="text-xs font-medium px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/25 text-white transition-colors hidden sm:flex items-center gap-1.5"
+                >
+                  <Link2 size={13} />
+                  {pdfDownloading === "chain" ? "Generating..." : "Chain PDF"}
+                </button>
+              </>
+            )}
 
             <button
-              onClick={handleToggleWatch}
-              disabled={watchLoading}
-              className={`text-xs px-3 py-2 rounded-xl flex items-center gap-1.5 font-medium transition-colors ${
-                watching
-                  ? "bg-green-600/20 border border-green-500/30 text-green-300 hover:bg-green-600/30"
-                  : "bg-blue-600 hover:bg-blue-700 text-white"
-              }`}
-            >
-              {watching ? (
-                <>
-                  <CheckCircle size={14} /> In Watchlist
-                </>
-              ) : (
-                <>
-                  <ShieldCheck size={14} /> Add to Watchlist
-                </>
-              )}
-            </button>
-
-            <a
-              href={details?.invite_link || `https://t.me/${details?.username ?? usernameOrId}`}
-              target="_blank"
-              rel="noreferrer"
-              className="bg-gray-800 hover:bg-gray-700 text-gray-300 p-2 rounded-xl transition-colors border border-gray-700"
-              title="Open in Telegram"
-            >
-              <ExternalLink size={16} />
-            </a>
-
-            <button
+              type="button"
               onClick={onClose}
-              className="text-gray-400 hover:text-white p-2 rounded-xl hover:bg-gray-800 transition-colors"
+              className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label="Close modal"
             >
               <X size={18} />
             </button>
           </div>
         </div>
 
-        {/* Tab Navigation */}
-        <div className="flex border-b border-gray-800 bg-gray-900 px-6 gap-6 text-sm">
-          <button
-            onClick={() => setActiveTab("dossier")}
-            className={`py-3 font-medium flex items-center gap-2 border-b-2 transition-colors ${
-              activeTab === "dossier"
-                ? "border-blue-500 text-blue-400"
-                : "border-transparent text-gray-400 hover:text-gray-200"
-            }`}
-          >
-            <Info size={16} /> Intelligence Dossier
-          </button>
-          <button
-            onClick={() => setActiveTab("network")}
-            className={`py-3 font-medium flex items-center gap-2 border-b-2 transition-colors ${
-              activeTab === "network"
-                ? "border-blue-500 text-blue-400"
-                : "border-transparent text-gray-400 hover:text-gray-200"
-            }`}
-          >
-            <Share2 size={16} /> Connecting Nodes & Network ({network?.node_count ?? 0})
-          </button>
-          <button
-            onClick={() => setActiveTab("evidence")}
-            className={`py-3 font-medium flex items-center gap-2 border-b-2 transition-colors ${
-              activeTab === "evidence"
-                ? "border-blue-500 text-blue-400"
-                : "border-transparent text-gray-400 hover:text-gray-200"
-            }`}
-          >
-            <ShieldAlert size={16} /> Intercepted Messages ({details?.sample_messages.length ?? 0})
-          </button>
-          <button
-            onClick={handleSelectScoreTab}
-            className={`py-3 font-medium flex items-center gap-2 border-b-2 transition-colors ${
-              activeTab === "score"
-                ? "border-blue-500 text-blue-400"
-                : "border-transparent text-gray-400 hover:text-gray-200"
-            }`}
-          >
-            <ShieldCheck size={16} /> Score
-          </button>
+        {/* Navigation Tabs */}
+        <div className="px-6 bg-slate-50 border-b border-slate-200 flex items-center gap-1 overflow-x-auto shrink-0">
+          {[
+            { id: "dossier", label: "Dossier Overview" },
+            {
+              id: "network",
+              label: `Network & Entities (${connectedNodeTotal})`,
+            },
+            {
+              id: "evidence",
+              label: `Intercepted Messages (${details?.sample_messages?.length ?? 0})`,
+            },
+            { id: "score", label: "Score & Health" },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                if (tab.id === "score") {
+                  void handleSelectScoreTab();
+                } else {
+                  setActiveTab(tab.id as typeof activeTab);
+                }
+              }}
+              className={`px-4 py-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === tab.id
+                  ? "border-navy-800 text-navy-900 bg-white"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
-        {/* Body Content */}
-        <div className="flex-1 overflow-y-auto p-6 bg-gray-950">
+        {/* Modal Body */}
+        <div className="flex-1 overflow-y-auto p-6 bg-[#f8fafc]">
           {loading && (
-            <div className="flex items-center justify-center py-20 text-gray-400 gap-3">
-              <RefreshCw size={20} className="animate-spin text-blue-500" />
-              <span>Fetching intelligence profile and network nodes...</span>
+            <div className="flex items-center justify-center gap-3 py-24 text-slate-500 text-sm">
+              <RefreshCw size={18} className="animate-spin text-navy-700" />
+              <span>Loading channel dossier and network entities...</span>
             </div>
           )}
 
           {error && !loading && (
-            <div className="p-4 bg-red-950/40 border border-red-800/50 rounded-xl text-red-300 text-sm">
+            <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
               {error}
             </div>
           )}
 
-          {!loading && details && (
+          {!loading && !error && details && (
             <>
               {/* TAB 1: DOSSIER OVERVIEW */}
               {activeTab === "dossier" && (
                 <div className="space-y-6">
-                  {/* Summary Metric Cards */}
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    <div className="bg-gray-900 border border-gray-800 p-3.5 rounded-xl">
-                      <div className="text-xs text-gray-500">Threat Score</div>
-                      <div className="text-xl font-bold text-white mt-1">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+                    <div className="tm-card p-4">
+                      <div className="tm-label">Avg Threat Score</div>
+                      <div className="text-2xl font-bold text-navy-900 mt-1 tabular-nums">
                         {(details.avg_score * 100).toFixed(0)}%
                       </div>
-                      <div className="text-[10px] text-gray-400 mt-0.5">
+                      <div className="text-[11px] text-slate-500 mt-0.5">
                         Classification confidence
                       </div>
                     </div>
-                    <div className="bg-gray-900 border border-gray-800 p-3.5 rounded-xl">
-                      <div className="text-xs text-gray-500">Flagged Messages</div>
-                      <div className="text-xl font-bold text-red-400 mt-1">
+
+                    <div className="tm-card p-4">
+                      <div className="tm-label">Flagged Messages</div>
+                      <div className="text-2xl font-bold text-red-700 mt-1 tabular-nums">
                         {details.flagged_count}
                       </div>
-                      <div className="text-[10px] text-gray-400 mt-0.5">
-                        out of {details.messages_scanned} scanned
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        of {details.messages_scanned} scanned
                       </div>
                     </div>
-                    <div className="bg-gray-900 border border-gray-800 p-3.5 rounded-xl">
-                      <div className="text-xs text-gray-500">High Risk Signals</div>
-                      <div className="text-xl font-bold text-orange-400 mt-1">
+
+                    <div className="tm-card p-4">
+                      <div className="tm-label">High Risk Hits</div>
+                      <div className="text-2xl font-bold text-amber-700 mt-1 tabular-nums">
                         {details.high_count}
                       </div>
-                      <div className="text-[10px] text-gray-400 mt-0.5">
-                        Critical slang/crime hits
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        High-severity illicit offers
                       </div>
                     </div>
-                    <div className="bg-gray-900 border border-gray-800 p-3.5 rounded-xl">
-                      <div className="text-xs text-gray-500">Connected Nodes</div>
-                      <div className="text-xl font-bold text-blue-400 mt-1">
-                        {network?.node_count ?? 0}
+
+                    <div className="tm-card p-4">
+                      <div className="tm-label">Connected Entities</div>
+                      <div className="text-2xl font-bold text-indigo-700 mt-1 tabular-nums">
+                        {connectedNodeTotal}
                       </div>
-                      <div className="text-[10px] text-gray-400 mt-0.5">
-                        Linked channels, admins, UPIs
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        Channels, admins & payment rails
                       </div>
                     </div>
                   </div>
 
-                  {/* Channel Description / Bio */}
                   {details.description && (
-                    <div className="bg-gray-900 border border-gray-800 p-4 rounded-xl">
-                      <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5">
-                        Channel Bio / Description
-                      </div>
-                      <p className="text-sm text-gray-300 leading-relaxed whitespace-pre-line">
+                    <div className="tm-card p-4">
+                      <p className="tm-label mb-1.5">Channel Bio / Description</p>
+                      <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
                         {details.description}
                       </p>
                     </div>
                   )}
 
-                  {/* Top Detected Crime Categories */}
                   {details.top_categories.length > 0 && (
                     <div>
-                      <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
-                        Detected Crime Categories
-                      </div>
+                      <p className="tm-label mb-2">Detected Crime Categories</p>
                       <div className="flex flex-wrap gap-2">
                         {details.top_categories.map((c) => (
                           <span
                             key={c}
-                            className="bg-gray-800 border border-gray-700 text-gray-200 text-xs px-2.5 py-1 rounded-lg flex items-center gap-1.5 font-medium"
+                            className="bg-white border border-slate-200 text-slate-800 text-xs px-3 py-1 rounded-full inline-flex items-center gap-1.5 font-medium shadow-sm"
                           >
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-400" />
-                            {c.replace(/_/g, " ").toUpperCase()}
+                            <span className="w-1.5 h-1.5 rounded-full bg-red-600" />
+                            {formatCategory(c)}
                           </span>
                         ))}
                       </div>
@@ -488,63 +677,58 @@ export default function ChannelDetailModal({ usernameOrId, onClose, onWatchStatu
 
                   {/* Extracted Financial & Contact Identifiers */}
                   <div>
-                    <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2.5 flex items-center justify-between">
-                      <span>Extracted Identifiers & Instruments</span>
-                      <span className="text-gray-500 font-normal">
-                        Click to copy value for investigation
+                    <div className="flex items-center justify-between mb-2.5">
+                      <p className="tm-label">Extracted Identifiers & Instruments</p>
+                      <span className="text-[11px] text-slate-500">
+                        Click copy icon to capture value
                       </span>
                     </div>
 
                     {details.top_identifiers.length === 0 ? (
-                      <div className="text-sm text-gray-600 italic bg-gray-900/50 p-4 rounded-xl border border-gray-800 text-center">
-                        No phone, UPI, or crypto identifiers extracted from public posts yet.
+                      <div className="text-sm text-slate-500 italic bg-white p-5 rounded-xl border border-slate-200 text-center">
+                        No phone, UPI, handle, or wallet identifiers extracted yet.
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                         {details.top_identifiers.map((it, idx) => {
                           const key = `${it.type}-${it.value}-${idx}`;
                           const isCopied = copiedKey === key;
-                          let icon = <Globe size={14} className="text-gray-400" />;
-                          let badgeBg = "bg-gray-800 text-gray-300";
-
+                          let icon = <Globe size={14} className="text-slate-500 shrink-0" />;
                           if (it.type === "phone") {
-                            icon = <Phone size={14} className="text-red-400" />;
-                            badgeBg = "bg-red-500/10 text-red-300 border-red-500/20";
+                            icon = <Phone size={14} className="text-red-600 shrink-0" />;
                           } else if (it.type === "upi") {
-                            icon = <CreditCard size={14} className="text-orange-400" />;
-                            badgeBg = "bg-orange-500/10 text-orange-300 border-orange-500/20";
+                            icon = <CreditCard size={14} className="text-amber-600 shrink-0" />;
                           } else if (it.type.includes("wallet")) {
-                            icon = <Coins size={14} className="text-yellow-400" />;
-                            badgeBg = "bg-yellow-500/10 text-yellow-300 border-yellow-500/20";
+                            icon = <Coins size={14} className="text-sky-600 shrink-0" />;
                           } else if (it.type === "handle") {
-                            icon = <AtSign size={14} className="text-purple-400" />;
-                            badgeBg = "bg-purple-500/10 text-purple-300 border-purple-500/20";
+                            icon = <AtSign size={14} className="text-indigo-600 shrink-0" />;
                           }
 
                           return (
                             <div
                               key={key}
-                              className="flex items-center justify-between bg-gray-900 border border-gray-800 rounded-xl px-3.5 py-2.5 hover:border-gray-700 transition-colors"
+                              className="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-sm"
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
                                 {icon}
                                 <div className="min-w-0">
-                                  <div className="text-xs font-mono text-white truncate max-w-[280px]">
+                                  <div className="text-xs font-mono font-semibold text-slate-900 truncate max-w-[280px]">
                                     {it.value}
                                   </div>
-                                  <div className="text-[10px] text-gray-500 uppercase tracking-wider">
-                                    {it.type.replace(/_/g, " ")}
+                                  <div className="text-[10px] text-slate-500 uppercase tracking-wider">
+                                    {formatIdentType(it.type)}
                                   </div>
                                 </div>
                               </div>
 
                               <button
+                                type="button"
                                 onClick={() => handleCopy(it.value, key)}
-                                className="text-gray-500 hover:text-white p-1 rounded-md transition-colors"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-navy-800 hover:bg-slate-100 transition-colors"
                                 title="Copy identifier"
                               >
                                 {isCopied ? (
-                                  <Check size={14} className="text-green-400" />
+                                  <Check size={14} className="text-emerald-600" />
                                 ) : (
                                   <Copy size={14} />
                                 )}
@@ -555,80 +739,159 @@ export default function ChannelDetailModal({ usernameOrId, onClose, onWatchStatu
                       </div>
                     )}
                   </div>
+
+                  {/* Correlated Identifiers Across Channels */}
+                  {details.identifier_correlations && details.identifier_correlations.length > 0 && (
+                    <div className="tm-card p-4 space-y-2.5">
+                      <p className="tm-label flex items-center gap-1.5">
+                        <Network size={13} className="text-navy-700" />
+                        Cross-Channel Identifier Correlations
+                      </p>
+                      <div className="space-y-2">
+                        {details.identifier_correlations.map((corr, idx) => (
+                          <div
+                            key={`${corr.identifier}-${idx}`}
+                            className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-slate-500 uppercase text-[10px]">
+                                {formatIdentType(corr.type)}
+                              </span>
+                              <span className="font-mono font-semibold text-slate-900">
+                                {corr.identifier}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {corr.other_channels.map((ch) => (
+                                <button
+                                  key={ch}
+                                  type="button"
+                                  onClick={() => setTarget(stripChannelPrefix(ch))}
+                                  className="font-mono text-[11px] bg-white border border-slate-200 hover:border-navy-400 text-navy-800 px-2 py-0.5 rounded-md transition-colors"
+                                >
+                                  @{stripChannelPrefix(ch)}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Cross-Channel Campaigns */}
+                  {details.cross_channel_campaigns && details.cross_channel_campaigns.length > 0 && (
+                    <div className="tm-card p-4 space-y-2.5">
+                      <p className="tm-label">Coordinated Cross-Channel Campaigns</p>
+                      <div className="space-y-2">
+                        {details.cross_channel_campaigns.map((camp, idx) => (
+                          <div
+                            key={idx}
+                            className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2 text-xs"
+                          >
+                            <p className="text-slate-700 italic line-clamp-2">"{camp.excerpt}"</p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {camp.other_postings.map((p, i) => (
+                                <button
+                                  key={`${p.channel}-${i}`}
+                                  type="button"
+                                  onClick={() => setTarget(stripChannelPrefix(p.channel))}
+                                  className="inline-flex items-center gap-1.5 bg-white border border-slate-200 hover:border-navy-400 text-navy-800 px-2 py-0.5 rounded-md font-mono text-[11px]"
+                                >
+                                  <span>@{stripChannelPrefix(p.channel)}</span>
+                                  {p.date && (
+                                    <span className="text-slate-400 font-sans">
+                                      {formatRelativeTime(p.date)}
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* TAB 2: CONNECTING NODES & NETWORK */}
+              {/* TAB 2: NETWORK & ENTITIES */}
               {activeTab === "network" && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between bg-gray-900/60 p-3 rounded-xl border border-gray-800 text-xs">
-                    <div className="flex items-center gap-4 flex-wrap">
+                  <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-slate-200 text-xs flex-wrap gap-3">
+                    <div className="flex items-center gap-4 flex-wrap text-slate-700 font-medium">
                       <span className="flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-blue-500" /> Target Channel
+                        <span className="w-2.5 h-2.5 rounded-full bg-navy-800" /> Target Channel
                       </span>
                       <span className="flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-pink-500" /> Linked Channel
+                        <span className="w-2.5 h-2.5 rounded-full bg-pink-700" /> Linked Channel
                       </span>
                       <span className="flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-purple-500" /> Admin Handle
+                        <span className="w-2.5 h-2.5 rounded-full bg-violet-700" /> Admin Handle
                       </span>
                       <span className="flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> Payment UPI
+                        <span className="w-2.5 h-2.5 rounded-full bg-orange-600" /> UPI ID
                       </span>
                       <span className="flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-red-500" /> Phone
+                        <span className="w-2.5 h-2.5 rounded-full bg-red-600" /> Phone
                       </span>
                       <span className="flex items-center gap-1.5">
-                        <span className="w-2.5 h-2.5 rounded-full bg-cyan-500" /> Crypto Wallet
+                        <span className="w-2.5 h-2.5 rounded-full bg-sky-600" /> Crypto Wallet
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <button
+                        type="button"
                         onClick={() => cyRef?.fit(undefined, 30)}
-                        className="bg-gray-800 hover:bg-gray-700 text-gray-300 p-1.5 rounded-lg border border-gray-700"
-                        title="Fit Network"
+                        className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+                        title="Fit network"
                       >
                         <Maximize2 size={13} />
                       </button>
                       <button
+                        type="button"
                         onClick={async () => {
-                          const target = details?.username ?? usernameOrId;
-                          if (!target) return;
                           setExpanding(true);
                           try {
-                            const res = await expandChannelNetwork(target, { max_hops: 2, limit: 20, persist: false, verify: false });
+                            const res = await expandChannelNetwork(cleanUsername, {
+                              max_hops: 2,
+                              limit: 20,
+                              persist: false,
+                              verify: false,
+                            });
                             setExpandResult(res);
                           } finally {
                             setExpanding(false);
                           }
                         }}
                         disabled={expanding}
-                        className="bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 disabled:opacity-50"
+                        className="tm-btn-sm bg-navy-50 hover:bg-navy-100 border-navy-200 text-navy-800"
                         title="Expand syndicate network offline from stored links & shared identifiers"
                       >
                         <Share2 size={12} />
                         {expanding ? "Growing..." : "Grow network from here"}
                       </button>
                       <button
+                        type="button"
                         onClick={() => cyRef?.zoom(cyRef.zoom() * 1.25)}
-                        className="bg-gray-800 hover:bg-gray-700 text-gray-300 p-1.5 rounded-lg border border-gray-700"
-                        title="Zoom In"
+                        className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+                        title="Zoom in"
                       >
                         <ZoomIn size={13} />
                       </button>
                       <button
+                        type="button"
                         onClick={() => cyRef?.zoom(cyRef.zoom() * 0.8)}
-                        className="bg-gray-800 hover:bg-gray-700 text-gray-300 p-1.5 rounded-lg border border-gray-700"
-                        title="Zoom Out"
+                        className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+                        title="Zoom out"
                       >
                         <ZoomOut size={13} />
                       </button>
                     </div>
                   </div>
 
-                  {/* Cytoscape Canvas */}
-                  <div className="h-[380px] bg-gray-900 border border-gray-800 rounded-2xl relative overflow-hidden">
+                  <div className="h-[360px] bg-slate-50 border border-slate-200 rounded-xl relative overflow-hidden">
                     {network && network.elements.length > 0 ? (
                       <CytoscapeComponent
                         elements={network.elements as any}
@@ -639,72 +902,84 @@ export default function ChannelDetailModal({ usernameOrId, onClose, onWatchStatu
                           concentric: (node: any) => (node.data("is_root") ? 10 : 2),
                           levelWidth: () => 1,
                           padding: 40,
-                          animate: true,
+                          animate: false,
                         }}
                         cy={(cy) => {
                           setCyRef(cy);
+                          cy.removeAllListeners();
                           cy.on("tap", "node", (evt) => {
                             setSelectedGraphNode(evt.target.data());
+                          });
+                          cy.one("layoutstop", () => {
+                            cy.fit(undefined, 32);
                           });
                         }}
                       />
                     ) : (
-                      <div className="flex items-center justify-center h-full text-gray-500 text-sm">
-                        No network connections discovered yet for this channel.
+                      <div className="flex items-center justify-center h-full text-slate-500 text-sm">
+                        No graph connections discovered yet for this channel.
                       </div>
                     )}
                   </div>
 
-                  {/* Node Inspector Bar */}
                   {selectedGraphNode && (
-                    <div className="bg-gray-900 border border-blue-500/40 p-3 rounded-xl flex items-center justify-between text-xs">
+                    <div className="bg-white border border-navy-200 p-3 rounded-xl flex items-center justify-between text-xs shadow-sm">
                       <div>
-                        <span className="text-gray-400 font-medium">Selected Node: </span>
-                        <span className="font-mono font-bold text-white ml-1">
-                          {selectedGraphNode.label}
+                        <span className="text-slate-500 font-medium">Selected Node: </span>
+                        <span className="font-mono font-bold text-slate-900 ml-1">
+                          {String(selectedGraphNode.label ?? "")}
                         </span>
-                        <span className="text-gray-500 ml-2">({selectedGraphNode.type})</span>
+                        <span className="text-slate-500 ml-2">
+                          ({formatEnumLabel(String(selectedGraphNode.type ?? "entity"))})
+                        </span>
                       </div>
                       {selectedGraphNode.type === "channel" && !selectedGraphNode.is_root && (
                         <button
-                          onClick={() => {
-                            const chName = selectedGraphNode.label.replace(/^@/, "");
-                            fetchChannelDetails(chName).then(setDetails);
-                            fetchChannelNetwork(chName).then(setNetwork);
-                          }}
-                          className="text-blue-400 hover:text-blue-300 font-medium"
+                          type="button"
+                          onClick={() =>
+                            setTarget(stripChannelPrefix(String(selectedGraphNode.label ?? "")))
+                          }
+                          className="font-medium text-navy-700 hover:underline"
                         >
-                          Inspect Channel →
+                          Inspect Channel &rarr;
                         </button>
                       )}
                     </div>
                   )}
 
-                  {/* Expanded Network Frontier */}
                   {expandResult && (
-                    <div className="bg-gray-900 border border-indigo-500/30 p-3 rounded-xl space-y-2 text-xs">
+                    <div className="bg-white border border-indigo-200 p-3.5 rounded-xl space-y-2 text-xs shadow-sm">
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-indigo-300">
-                          Offline Network Expansion ({expandResult.frontier_count} channels discovered)
+                        <span className="font-semibold text-indigo-900">
+                          Offline Network Expansion ({expandResult.frontier_count} channels
+                          discovered)
                         </span>
-                        <span className="text-[11px] text-gray-500">
+                        <span className="text-[11px] text-slate-500">
                           BFS depth {expandResult.max_hops} · {expandResult.mode}
                         </span>
                       </div>
                       {expandResult.frontier.length === 0 ? (
-                        <p className="text-gray-500">No additional linked channels found.</p>
+                        <p className="text-slate-500">No additional linked channels found.</p>
                       ) : (
                         <div className="max-h-44 overflow-y-auto space-y-1.5">
                           {expandResult.frontier.map((item) => (
                             <div
                               key={item.username}
-                              className="bg-gray-950/70 border border-gray-800 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2"
+                              className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2"
                             >
                               <div className="min-w-0">
-                                <span className="font-mono text-white font-medium">@{item.username}</span>
-                                <span className="text-[10px] text-gray-500 ml-2">hop {item.hop}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setTarget(stripChannelPrefix(item.username))}
+                                  className="font-mono text-navy-800 font-semibold hover:underline"
+                                >
+                                  @{stripChannelPrefix(item.username)}
+                                </button>
+                                <span className="text-[11px] text-slate-500 ml-2">
+                                  hop {item.hop}
+                                </span>
                                 {item.evidence.length > 0 && (
-                                  <p className="text-[10px] text-gray-400 font-mono truncate">
+                                  <p className="text-[11px] text-slate-500 font-mono truncate">
                                     {item.evidence.slice(0, 3).join(" · ")}
                                   </p>
                                 )}
@@ -713,9 +988,9 @@ export default function ChannelDetailModal({ usernameOrId, onClose, onWatchStatu
                                 {item.reasons.map((r) => (
                                   <span
                                     key={r}
-                                    className="text-[10px] bg-indigo-950/60 border border-indigo-700/40 text-indigo-300 px-1.5 py-0.5 rounded"
+                                    className="text-[10px] bg-indigo-50 border border-indigo-200 text-indigo-700 px-1.5 py-0.5 rounded font-medium"
                                   >
-                                    {r}
+                                    {formatEnumLabel(r)}
                                   </span>
                                 ))}
                               </div>
@@ -726,69 +1001,83 @@ export default function ChannelDetailModal({ usernameOrId, onClose, onWatchStatu
                     </div>
                   )}
 
-                  {/* Connection Lists */}
-                  {network && (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                      <div className="bg-gray-900 border border-gray-800 p-3 rounded-xl">
-                        <div className="text-gray-400 font-semibold mb-2 flex items-center justify-between">
-                          <span>Linked Channels</span>
-                          <span className="text-gray-500 font-normal">
-                            {network.categories.channels?.length ?? 0}
-                          </span>
-                        </div>
-                        <div className="space-y-1 max-h-32 overflow-y-auto">
-                          {network.categories.channels?.map((c) => (
-                            <div key={c} className="font-mono text-pink-400">
-                              @{c}
-                            </div>
-                          ))}
-                          {(!network.categories.channels || network.categories.channels.length === 0) && (
-                            <span className="text-gray-600 italic">None</span>
-                          )}
-                        </div>
+                  {/* Connection Lists (merged categories + graph elements) */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                    <div className="tm-card p-3.5">
+                      <div className="text-slate-700 font-semibold mb-2 flex items-center justify-between">
+                        <span>Linked Channels</span>
+                        <span className="text-slate-500 font-mono font-normal">
+                          {connectionLists.channels.length}
+                        </span>
                       </div>
-
-                      <div className="bg-gray-900 border border-gray-800 p-3 rounded-xl">
-                        <div className="text-gray-400 font-semibold mb-2 flex items-center justify-between">
-                          <span>Admins & Contacts</span>
-                          <span className="text-gray-500 font-normal">
-                            {network.categories.handles?.length ?? 0}
-                          </span>
-                        </div>
-                        <div className="space-y-1 max-h-32 overflow-y-auto">
-                          {network.categories.handles?.map((h) => (
-                            <div key={h} className="font-mono text-purple-400">
-                              @{h}
-                            </div>
-                          ))}
-                          {(!network.categories.handles || network.categories.handles.length === 0) && (
-                            <span className="text-gray-600 italic">None</span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="bg-gray-900 border border-gray-800 p-3 rounded-xl">
-                        <div className="text-gray-400 font-semibold mb-2 flex items-center justify-between">
-                          <span>Payment UPIs & Crypto</span>
-                          <span className="text-gray-500 font-normal">
-                            {(network.categories.upis?.length ?? 0) + (network.categories.wallets?.length ?? 0)}
-                          </span>
-                        </div>
-                        <div className="space-y-1 max-h-32 overflow-y-auto">
-                          {network.categories.upis?.map((u) => (
-                            <div key={u} className="font-mono text-orange-400 truncate">
-                              {u}
-                            </div>
-                          ))}
-                          {network.categories.wallets?.map((w) => (
-                            <div key={w} className="font-mono text-cyan-400 truncate">
-                              {w}
-                            </div>
-                          ))}
-                        </div>
+                      <div className="space-y-1 max-h-36 overflow-y-auto">
+                        {connectionLists.channels.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setTarget(c)}
+                            className="block font-mono text-pink-700 hover:underline truncate text-left w-full"
+                          >
+                            @{c}
+                          </button>
+                        ))}
+                        {connectionLists.channels.length === 0 && (
+                          <span className="text-slate-400 italic">None</span>
+                        )}
                       </div>
                     </div>
-                  )}
+
+                    <div className="tm-card p-3.5">
+                      <div className="text-slate-700 font-semibold mb-2 flex items-center justify-between">
+                        <span>Admins & Handles</span>
+                        <span className="text-slate-500 font-mono font-normal">
+                          {connectionLists.handles.length}
+                        </span>
+                      </div>
+                      <div className="space-y-1 max-h-36 overflow-y-auto">
+                        {connectionLists.handles.map((h) => (
+                          <div key={h} className="font-mono text-violet-700 truncate">
+                            @{h}
+                          </div>
+                        ))}
+                        {connectionLists.handles.length === 0 && (
+                          <span className="text-slate-400 italic">None</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="tm-card p-3.5">
+                      <div className="text-slate-700 font-semibold mb-2 flex items-center justify-between">
+                        <span>Phones, UPIs & Wallets</span>
+                        <span className="text-slate-500 font-mono font-normal">
+                          {connectionLists.phones.length +
+                            connectionLists.upis.length +
+                            connectionLists.wallets.length}
+                        </span>
+                      </div>
+                      <div className="space-y-1 max-h-36 overflow-y-auto">
+                        {connectionLists.phones.map((p) => (
+                          <div key={`p-${p}`} className="font-mono text-red-700 truncate">
+                            {p}
+                          </div>
+                        ))}
+                        {connectionLists.upis.map((u) => (
+                          <div key={`u-${u}`} className="font-mono text-orange-700 truncate">
+                            {u}
+                          </div>
+                        ))}
+                        {connectionLists.wallets.map((w) => (
+                          <div key={`w-${w}`} className="font-mono text-sky-700 truncate">
+                            {w}
+                          </div>
+                        ))}
+                        {connectionLists.phones.length +
+                          connectionLists.upis.length +
+                          connectionLists.wallets.length ===
+                          0 && <span className="text-slate-400 italic">None</span>}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -796,126 +1085,188 @@ export default function ChannelDetailModal({ usernameOrId, onClose, onWatchStatu
               {activeTab === "evidence" && (
                 <div className="space-y-3">
                   {details.sample_messages.length === 0 ? (
-                    <div className="text-center py-16 text-gray-500 text-sm">
-                      No flagged messages recorded in this dataset yet.
+                    <div className="text-center py-16 text-slate-500 text-sm bg-white border border-slate-200 rounded-xl">
+                      No flagged messages recorded for this channel yet.
                     </div>
                   ) : (
-                    details.sample_messages.map((msg, i) => (
-                      <div
-                        key={i}
-                        className="bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-2 border-l-4 border-l-red-500"
-                      >
-                        <div className="flex items-center justify-between text-xs text-gray-400 flex-wrap gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-white font-bold">
-                              Intercept #{i + 1}
-                            </span>
-                            <span className="bg-red-500/20 text-red-400 px-2 py-0.5 rounded text-[10px] font-bold">
-                              {(msg.score * 100).toFixed(0)}% THREAT
-                            </span>
-                            {msg.date && (
-                              <span className="text-gray-500">
-                                {new Date(msg.date).toLocaleString()}
+                    details.sample_messages.map((msg, i) => {
+                      const prov = formatProvenance(msg.provenance_status);
+                      return (
+                        <div
+                          key={msg.id ?? i}
+                          className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5 border-l-4 border-l-red-600 shadow-sm"
+                        >
+                          <div className="flex items-center justify-between text-xs text-slate-500 flex-wrap gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-slate-900 font-bold">
+                                Intercept #{i + 1}
                               </span>
-                            )}
+                              <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full text-[11px] font-semibold">
+                                {(msg.score * 100).toFixed(0)}% Threat
+                              </span>
+                              {msg.is_new_watchlist && (
+                                <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full text-[10px] font-semibold">
+                                  New Watchlist Msg
+                                </span>
+                              )}
+                              {msg.date && (
+                                <span className="text-slate-500">
+                                  {formatDateTime(msg.date)}
+                                </span>
+                              )}
+                              {msg.provenance_status && (
+                                <span className="bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-md text-[10px] font-medium">
+                                  {prov.label}
+                                </span>
+                              )}
+                              {msg.phash && (
+                                <span
+                                  className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-md font-mono text-[10px]"
+                                  title="Perceptual image hash for duplicate poster matching"
+                                >
+                                  <Fingerprint size={10} /> pHash {msg.phash.slice(0, 10)}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-3 text-slate-500">
+                              {msg.views != null && (
+                                <span className="flex items-center gap-1">
+                                  <Eye size={12} /> {msg.views.toLocaleString()}
+                                </span>
+                              )}
+                              {msg.forwards != null && (
+                                <span className="flex items-center gap-1">
+                                  <Forward size={12} /> {msg.forwards.toLocaleString()}
+                                </span>
+                              )}
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-3 text-gray-500">
-                            {msg.views != null && (
-                              <span className="flex items-center gap-1">
-                                <Eye size={12} /> {msg.views.toLocaleString()}
+                          <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed bg-slate-50/70 border border-slate-200/80 rounded-lg p-3">
+                            <HighlightedText
+                              text={msg.text}
+                              terms={msg.matched_terms ?? []}
+                            />
+                          </p>
+
+                          {msg.ocr_text && (
+                            <div className="bg-amber-50/60 border border-amber-200 rounded-lg px-3 py-2 text-xs text-slate-800 font-mono">
+                              <span className="font-sans text-[10px] font-semibold uppercase text-amber-800 block mb-0.5">
+                                Poster OCR Text
                               </span>
-                            )}
-                            {msg.forwards != null && (
-                              <span className="flex items-center gap-1">
-                                <Send size={12} /> {msg.forwards}
-                              </span>
-                            )}
-                            {msg.id && details.username && (
-                              <a
-                                href={`https://t.me/${details.username}/${msg.id}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-blue-400 hover:text-blue-300 flex items-center gap-1"
-                              >
-                                View in TG <ExternalLink size={11} />
-                              </a>
-                            )}
-                          </div>
+                              <HighlightedText
+                                text={msg.ocr_text}
+                                terms={msg.matched_terms ?? []}
+                              />
+                            </div>
+                          )}
+
+                          {/* Per-message extracted identifiers (clickable copy chips) */}
+                          {msg.identifiers && msg.identifiers.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {msg.identifiers.map((id, idx) => {
+                                const key = `msg-${i}-${id.type}-${id.value}-${idx}`;
+                                const copied = copiedKey === key;
+                                return (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    onClick={() => handleCopy(id.value, key)}
+                                    title="Click to copy identifier"
+                                    className="text-[11px] bg-navy-50 hover:bg-navy-100 border border-navy-200 text-navy-900 px-2 py-0.5 rounded-md font-mono inline-flex items-center gap-1.5 transition-colors"
+                                  >
+                                    <span className="font-sans text-[10px] font-semibold text-navy-600 uppercase">
+                                      {formatIdentType(id.type)}
+                                    </span>
+                                    <span>{id.value}</span>
+                                    {copied ? (
+                                      <Check size={10} className="text-emerald-600" />
+                                    ) : (
+                                      <Copy size={10} className="text-slate-400" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {msg.matched_terms && msg.matched_terms.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                              {msg.matched_terms.slice(0, 8).map((term) => (
+                                <span
+                                  key={term}
+                                  className="text-[10px] font-mono bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5 rounded"
+                                >
+                                  {term}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
-
-                        {msg.matched_terms && msg.matched_terms.length > 0 && (
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[10px] text-gray-500 uppercase tracking-wider">
-                              Keywords:
-                            </span>
-                            {msg.matched_terms.map((t) => (
-                              <span
-                                key={t}
-                                className="bg-red-950/60 text-red-300 border border-red-800/60 px-1.5 py-0.5 rounded text-[11px] font-mono"
-                              >
-                                {t}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {(msg as any).identifiers && (msg as any).identifiers.length > 0 && (
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[10px] text-gray-500 uppercase tracking-wider">
-                              Identifiers:
-                            </span>
-                            {(msg as any).identifiers.map((it: { type: string; value: string }, idx: number) => (
-                              <button
-                                key={idx}
-                                onClick={() => navigator.clipboard?.writeText(it.value)}
-                                title={`Copy ${it.type}: ${it.value}`}
-                                className="bg-gray-800 border border-gray-600 text-gray-200 px-1.5 py-0.5 rounded text-[11px] font-mono hover:border-blue-500 transition-colors"
-                              >
-                                <span className="text-[9px] uppercase text-gray-500 mr-1">{it.type}</span>
-                                {it.value}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {msg.provenance_status && (
-                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                            <span
-                              className={`font-mono px-1.5 py-0.5 rounded border ${
-                                msg.provenance_status === "verified_hashes"
-                                  ? "bg-emerald-950/50 text-emerald-300 border-emerald-700/40"
-                                  : msg.provenance_status === "unverifiable_media" ||
-                                    msg.provenance_status === "missing_content"
-                                  ? "bg-amber-950/50 text-amber-300 border-amber-700/40"
-                                  : "bg-slate-800 text-slate-300 border-slate-700"
-                              }`}
-                            >
-                              provenance: {msg.provenance_status}
-                            </span>
-                            {msg.provenance_status === "unverifiable_media" && (
-                              <span className="text-amber-300">
-                                {msg.provenance_note ??
-                                  "Original media unavailable; provenance cannot be fully recomputed."}
-                              </span>
-                            )}
-                          </div>
-                        )}
-
-                        <p className="text-xs font-mono text-gray-300 bg-black/40 p-3 rounded-lg leading-relaxed whitespace-pre-wrap">
-                          {msg.text}
-                        </p>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}
-              {/* TAB 4: SCORE BREAKDOWN */}
+
+              {/* TAB 4: SCORE & POLLING HEALTH */}
               {activeTab === "score" && (
-                <ScoreBreakdownPanel
-                  score={channelScore}
-                  loading={scoreLoading}
-                />
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                  <div className="lg:col-span-2">
+                    <ScoreBreakdownPanel score={channelScore} loading={scoreLoading} />
+                  </div>
+
+                  <div className="space-y-4">
+                    <div className="tm-card p-5 space-y-3">
+                      <div className="flex items-center gap-2">
+                        <Activity size={16} className="text-navy-700" />
+                        <p className="tm-label">Channel Monitoring Status</p>
+                      </div>
+
+                      {health ? (
+                        <div className="space-y-2.5 text-xs">
+                          <div className="flex justify-between py-1.5 border-b border-slate-100">
+                            <span className="text-slate-500">Poll Tier</span>
+                            <span className="font-mono font-semibold text-slate-900 uppercase">
+                              {health.poll_tier}
+                            </span>
+                          </div>
+                          <div className="flex justify-between py-1.5 border-b border-slate-100">
+                            <span className="text-slate-500">Status</span>
+                            <span
+                              className={`font-semibold px-2 py-0.5 rounded-full ${
+                                health.error_state
+                                  ? "bg-red-50 text-red-700 border border-red-200"
+                                  : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              }`}
+                            >
+                              {formatEnumLabel(health.channel_status)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between py-1.5 border-b border-slate-100">
+                            <span className="text-slate-500">Consecutive Errors</span>
+                            <span className="font-mono font-semibold text-slate-900">
+                              {health.consecutive_error_count}
+                            </span>
+                          </div>
+                          <div className="flex justify-between py-1.5">
+                            <span className="text-slate-500">Last Poll Attempt</span>
+                            <span className="text-slate-700">
+                              {formatRelativeTime(health.last_poll_attempted_at)}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-500">
+                          {watching
+                            ? "Polling telemetry will populate after the next collection cycle."
+                            : "Channel is discovered from recon and not yet actively polled on the watchlist."}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
               )}
             </>
           )}
@@ -924,4 +1275,3 @@ export default function ChannelDetailModal({ usernameOrId, onClose, onWatchStatu
     </div>
   );
 }
-

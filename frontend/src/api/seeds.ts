@@ -11,6 +11,10 @@ export interface SeedProfile {
   intent_type: string;
   priority: number;
   is_active: boolean;
+  profile?: string;
+  seed_role?: string;
+  status?: string;
+  alert_count?: number;
   created_source: string;
   created_at: string;
   updated_at: string;
@@ -37,8 +41,12 @@ export interface SeedPerformance {
   seed_profile_id: number;
   total_variants: number;
   total_executions: number;
-  total_channels_found: number;
+  total_channels_found?: number;
   total_channels_added: number;
+  alert_count?: number;
+  reviewed_fp_count?: number;
+  reviewed_total_count?: number;
+  reviewed_fp_rate?: number | null;
   variants: Array<{ variant_text: string; variant_type: string; executions: number }>;
 }
 

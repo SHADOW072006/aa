@@ -131,6 +131,84 @@ async def upsert_channel(
     return channel
 
 
+async def seed_channel_from_scan(
+    db: AsyncSession,
+    channel: Channel,
+    scan_res,
+) -> None:
+    """
+    Carry forward a previous ChannelScanResult watermark into a Watchlist Channel so
+    future auto-runs preserve previous scan data and only fetch newer messages
+    on a 3-day cadence (`WATCHLIST_POLL_INTERVAL_SECONDS`).
+    """
+    if scan_res is None:
+        return
+
+    from datetime import timedelta
+    from app.core.config import settings
+    from app.db.models import ScanEvidence
+
+    if not channel.title and getattr(scan_res, "channel_title", None):
+        channel.title = scan_res.channel_title
+    if not channel.description and getattr(scan_res, "channel_description", None):
+        channel.description = scan_res.channel_description
+    if not channel.telegram_id and getattr(scan_res, "telegram_id", None):
+        channel.telegram_id = scan_res.telegram_id
+    if not channel.member_count and getattr(scan_res, "member_count", None):
+        channel.member_count = scan_res.member_count
+    if getattr(scan_res, "is_verified", False):
+        channel.is_verified = True
+    if getattr(scan_res, "is_scam", False):
+        channel.is_scam = True
+    if not channel.invite_link and getattr(scan_res, "invite_link", None):
+        channel.invite_link = scan_res.invite_link
+
+    risk = getattr(scan_res, "risk_level", "LOW") or "LOW"
+    if risk == "HIGH":
+        channel.poll_tier = "HIGH"
+    elif risk == "MEDIUM" and (channel.poll_tier or "LOW") == "LOW":
+        channel.poll_tier = "MEDIUM"
+
+    max_id = int(getattr(scan_res, "last_scanned_msg_id", 0) or 0)
+    try:
+        ev_max = (
+            await db.execute(
+                select(func.max(ScanEvidence.telegram_message_id)).where(
+                    ScanEvidence.scan_job_id == scan_res.scan_job_id,
+                    func.lower(ScanEvidence.channel_username) == channel.username.strip().lower(),
+                )
+            )
+        ).scalar_one_or_none()
+        if ev_max and int(ev_max) > max_id:
+            max_id = int(ev_max)
+    except Exception:
+        pass
+
+    try:
+        samples = json.loads(scan_res.sample_messages) if scan_res.sample_messages else []
+        for s in samples:
+            if isinstance(s, dict) and isinstance(s.get("id"), int) and s["id"] > max_id:
+                max_id = s["id"]
+    except Exception:
+        pass
+
+    if max_id > (channel.last_message_id or 0):
+        channel.last_message_id = max_id
+
+    scan_time = getattr(scan_res, "scanned_at", None) or datetime.utcnow()
+    if channel.last_fetched_at is None or scan_time > channel.last_fetched_at:
+        channel.last_fetched_at = scan_time
+
+    interval_sec = (
+        settings.WATCHLIST_POLL_INTERVAL_SECONDS
+        if settings.WATCHLIST_POLL_INTERVAL_SECONDS > 0
+        else settings.POLL_INTERVAL_LOW
+    )
+    target_next = scan_time + timedelta(seconds=interval_sec)
+    if channel.next_poll_at is None or channel.next_poll_at < target_next:
+        channel.next_poll_at = target_next
+
+
 async def mark_channel_fetched(db: AsyncSession, channel_id: int, last_msg_id: int) -> None:
     await db.execute(
         update(Channel)

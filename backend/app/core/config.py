@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     POLL_INTERVAL_HIGH: int = 30
     POLL_INTERVAL_MEDIUM: int = 60
     POLL_INTERVAL_LOW: int = 300
+    # Watchlist auto-rescan cadence (3 days = 259200s) for incremental "+ new messages" polling
+    WATCHLIST_POLL_INTERVAL_SECONDS: int = 259200
 
     # FloodWait / backoff
     MIN_BACKOFF: int = 10

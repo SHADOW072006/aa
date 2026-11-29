@@ -1,32 +1,38 @@
-import { useEffect, useState, useCallback } from "react";
-import { CheckCircle, XCircle, GitMerge } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
-  fetchPendingPivots,
-  approvePivot,
-  rejectPivot,
-} from "../api/pivots";
+  Check,
+  ExternalLink,
+  GitBranch,
+  Loader2,
+  Network,
+  RefreshCw,
+  ScanSearch,
+  Search,
+  X,
+} from "lucide-react";
+import { approvePivot, fetchPendingPivots, rejectPivot } from "../api/pivots";
 import type { PivotCandidate } from "../api/pivots";
-
-// ── Inline action form shown per row ──────────────────────────────────────────
+import ChannelDetailModal from "../components/ChannelDetailModal";
+import PageHeader from "../components/PageHeader";
+import { formatIdentType, formatRelativeTime, stripChannelPrefix } from "../utils/formatters";
 
 interface ActionFormProps {
   mode: "approve" | "reject";
-  onSubmit: (evaluated_by: string, notes: string) => Promise<void>;
+  onConfirm: (evaluatedBy: string, notes?: string) => Promise<void>;
   onCancel: () => void;
 }
 
-function ActionForm({ mode, onSubmit, onCancel }: ActionFormProps) {
-  const [evaluatedBy, setEvaluatedBy] = useState("");
+function ActionForm({ mode, onConfirm, onCancel }: ActionFormProps) {
+  const [evaluatedBy, setEvaluatedBy] = useState("analyst");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!evaluatedBy.trim()) return;
     setSubmitting(true);
     try {
-      await onSubmit(evaluatedBy.trim(), notes.trim());
+      await onConfirm(evaluatedBy.trim() || "analyst", notes.trim() || undefined);
     } finally {
       setSubmitting(false);
     }
@@ -35,123 +41,76 @@ function ActionForm({ mode, onSubmit, onCancel }: ActionFormProps) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="mt-2 bg-gray-800 border border-gray-700 rounded-xl p-3 flex flex-col gap-2"
-      onClick={(e) => e.stopPropagation()}
+      className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 mt-2"
     >
-      <p className="text-xs font-semibold text-gray-300 uppercase tracking-wider">
-        {mode === "approve" ? "Approve pivot" : "Reject pivot"}
-      </p>
       <input
         type="text"
-        required
         value={evaluatedBy}
         onChange={(e) => setEvaluatedBy(e.target.value)}
-        placeholder="Your name / analyst ID *"
-        className="bg-gray-900 border border-gray-700 text-sm text-white rounded-lg px-3 py-1.5 outline-none focus:border-blue-500 transition-colors"
+        placeholder="Analyst name"
+        className="tm-input text-xs py-1 w-32"
+        disabled={submitting}
       />
-      <textarea
+      <input
+        type="text"
         value={notes}
         onChange={(e) => setNotes(e.target.value)}
-        placeholder="Notes (optional)"
-        rows={2}
-        className="bg-gray-900 border border-gray-700 text-sm text-white rounded-lg px-3 py-1.5 outline-none focus:border-blue-500 transition-colors resize-none"
+        placeholder="Verification notes (optional)"
+        className="tm-input text-xs py-1 flex-1 min-w-[160px]"
+        disabled={submitting}
       />
-      <div className="flex gap-2 justify-end">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="text-xs text-gray-400 hover:text-gray-200 px-3 py-1.5 rounded-lg border border-gray-700 hover:bg-gray-700 transition-colors"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={submitting || !evaluatedBy.trim()}
-          className={`text-xs font-semibold px-4 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
-            mode === "approve"
-              ? "bg-green-600 hover:bg-green-700 text-white"
-              : "bg-red-600 hover:bg-red-700 text-white"
-          }`}
-        >
-          {submitting
-            ? "Saving…"
-            : mode === "approve"
-            ? "Confirm Approve"
-            : "Confirm Reject"}
-        </button>
-      </div>
+      <button
+        type="submit"
+        disabled={submitting}
+        className={`tm-btn-sm text-white ${
+          mode === "approve"
+            ? "bg-emerald-600 hover:bg-emerald-700 border-emerald-700"
+            : "bg-red-600 hover:bg-red-700 border-red-700"
+        }`}
+      >
+        {submitting ? (
+          <Loader2 size={12} className="animate-spin" />
+        ) : mode === "approve" ? (
+          <Check size={12} />
+        ) : (
+          <X size={12} />
+        )}
+        {mode === "approve" ? "Confirm Approval" : "Confirm Rejection"}
+      </button>
+      <button
+        type="button"
+        onClick={onCancel}
+        disabled={submitting}
+        className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+      >
+        Cancel
+      </button>
     </form>
   );
 }
 
-// ── Badge for candidate_type ──────────────────────────────────────────────────
-
-const TYPE_COLOURS: Record<string, string> = {
-  username:
-    "bg-blue-500/10 border-blue-500/20 text-blue-400",
-  phone:
-    "bg-yellow-500/10 border-yellow-500/20 text-yellow-400",
-  wallet:
-    "bg-purple-500/10 border-purple-500/20 text-purple-400",
-  url: "bg-cyan-500/10 border-cyan-500/20 text-cyan-400",
-  email:
-    "bg-green-500/10 border-green-500/20 text-green-400",
-};
-
-function TypeBadge({ type }: { type: string }) {
-  const cls =
-    TYPE_COLOURS[type.toLowerCase()] ??
-    "bg-gray-700 border-gray-600 text-gray-300";
-  return (
-    <span
-      className={`inline-block text-[10px] font-medium border px-2 py-0.5 rounded-full uppercase tracking-wide ${cls}`}
-    >
-      {type}
-    </span>
-  );
+interface ActiveAction {
+  id: number;
+  mode: "approve" | "reject";
 }
-
-function StatusBadge({ status }: { status: string }) {
-  if (status === "approved")
-    return (
-      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-green-400">
-        <CheckCircle size={11} /> Approved
-      </span>
-    );
-  if (status === "rejected")
-    return (
-      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-red-400">
-        <XCircle size={11} /> Rejected
-      </span>
-    );
-  return (
-    <span className="inline-block text-[10px] font-medium text-gray-400 uppercase tracking-wide">
-      {status}
-    </span>
-  );
-}
-
-// ── Main page ─────────────────────────────────────────────────────────────────
-
-type ActiveAction = { id: number; mode: "approve" | "reject" };
 
 export default function PivotQueuePage() {
   const [pivots, setPivots] = useState<PivotCandidate[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<ActiveAction | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [inspectChannel, setInspectChannel] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchPendingPivots();
+      const data = await fetchPendingPivots({ limit: 100 });
       setPivots(data);
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { detail?: string } } })?.response?.data
-          ?.detail ?? "Failed to load pivot candidates";
-      setError(msg);
+      setError(err instanceof Error ? err.message : "Failed to load pending pivots.");
     } finally {
       setLoading(false);
     }
@@ -161,162 +120,225 @@ export default function PivotQueuePage() {
     load();
   }, [load]);
 
-  const handleAction = async (
+  const handleConfirm = async (
     id: number,
     mode: "approve" | "reject",
-    evaluated_by: string,
-    notes: string
+    evaluatedBy: string,
+    notes?: string
   ) => {
-    const action = { evaluated_by, notes: notes || undefined };
     if (mode === "approve") {
-      await approvePivot(id, action);
+      await approvePivot(id, { evaluated_by: evaluatedBy, notes });
     } else {
-      await rejectPivot(id, action);
+      await rejectPivot(id, { evaluated_by: evaluatedBy, notes });
     }
     setActiveAction(null);
-    await load();
+    setPivots((prev) => prev.filter((p) => p.id !== id));
   };
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return pivots.filter((p) => {
+      if (typeFilter && p.candidate_type !== typeFilter) return false;
+      if (
+        q &&
+        !`${p.candidate_value} ${p.source_channel_username} ${p.candidate_type}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [pivots, searchQuery, typeFilter]);
+
+  const distinctSources = new Set(pivots.map((p) => p.source_channel_username)).size;
+  const distinctTypes = Array.from(new Set(pivots.map((p) => p.candidate_type)));
 
   return (
     <div className="p-6 max-w-6xl mx-auto">
-      <div className="flex items-center justify-between mb-1 flex-wrap gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-white flex items-center gap-2">
-            <GitMerge size={22} className="text-indigo-400" /> Pivot Queue
-          </h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Review and action pivot candidates discovered during channel scans
-          </p>
+      <PageHeader
+        section="Collection Operations"
+        title="Pivot Queue"
+        description="Verify newly discovered channels, backup handles, and gateway links before promoting them into automated collection."
+        icon={GitBranch}
+        actions={
+          <button
+            type="button"
+            onClick={load}
+            disabled={loading}
+            className="tm-btn-secondary text-xs"
+          >
+            <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+            Refresh Queue
+          </button>
+        }
+      />
+
+      {/* Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+        <div className="tm-card px-4 py-3">
+          <div className="tm-label">Pending Pivots</div>
+          <div className="text-xl font-bold text-navy-900 tabular-nums mt-0.5">
+            {pivots.length}
+          </div>
         </div>
-        <button
-          onClick={load}
-          disabled={loading}
-          className="text-xs bg-gray-800 hover:bg-gray-700 border border-gray-700 text-gray-300 px-4 py-2 rounded-lg transition-colors disabled:opacity-50"
-        >
-          {loading ? "Refreshing…" : "Refresh"}
-        </button>
+        <div className="tm-card px-4 py-3">
+          <div className="tm-label">Origin Channels</div>
+          <div className="text-xl font-bold text-slate-900 tabular-nums mt-0.5">
+            {distinctSources}
+          </div>
+        </div>
+        <div className="tm-card px-4 py-3">
+          <div className="tm-label">Filtered Candidates</div>
+          <div className="text-xl font-bold text-slate-700 tabular-nums mt-0.5">
+            {filtered.length}
+          </div>
+        </div>
       </div>
 
-      {/* Error */}
+      {/* Filters */}
+      {pivots.length > 0 && (
+        <div className="tm-card p-4 mb-5 flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search candidate or source @channel..."
+              className="tm-input w-full pl-8 py-1.5 text-xs"
+            />
+          </div>
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="tm-select text-xs py-1.5"
+          >
+            <option value="">All Candidate Types</option>
+            {distinctTypes.map((t) => (
+              <option key={t} value={t}>
+                {formatIdentType(t)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {error && (
-        <div className="mt-4 bg-red-950/40 border border-red-800 text-red-300 text-xs px-3.5 py-2.5 rounded-xl">
+        <div className="mb-4 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
           {error}
         </div>
       )}
 
-      {/* Loading skeleton */}
-      {loading && pivots.length === 0 && (
-        <div className="mt-8 text-center text-sm text-gray-500">Loading pivot candidates…</div>
-      )}
-
-      {/* Empty state */}
-      {!loading && !error && pivots.length === 0 && (
-        <div className="mt-10 text-center py-16 bg-gray-900 border border-gray-800 rounded-xl text-gray-500 text-sm">
-          No pending pivots
+      {loading ? (
+        <div className="tm-card p-12 text-center text-sm text-slate-500 flex items-center justify-center gap-2">
+          <Loader2 size={16} className="animate-spin text-navy-700" />
+          <span>Loading pivot candidates...</span>
         </div>
-      )}
-
-      {/* Table */}
-      {pivots.length > 0 && (
-        <div className="mt-5 overflow-x-auto rounded-xl border border-gray-800">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-gray-800 bg-gray-900/60">
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-3">
-                  Source Channel
-                </th>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-3">
-                  Type
-                </th>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-3">
-                  Candidate Value
-                </th>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-3">
-                  Status
-                </th>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-3">
-                  Created
-                </th>
-                <th className="text-left text-xs font-semibold text-gray-400 uppercase tracking-wider px-4 py-3">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {pivots.map((pivot) => {
-                const isActive = activeAction?.id === pivot.id;
-                return (
-                  <tr
-                    key={pivot.id}
-                    className="border-b border-gray-800/50 bg-gray-900 hover:bg-gray-850 transition-colors last:border-b-0"
-                  >
-                    <td className="px-4 py-3 font-mono text-xs text-gray-300 whitespace-nowrap">
-                      @{pivot.source_channel_username}
-                    </td>
-                    <td className="px-4 py-3">
-                      <TypeBadge type={pivot.candidate_type} />
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-white max-w-xs truncate">
-                      {pivot.candidate_value}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <StatusBadge status={pivot.status} />
-                    </td>
-                    <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
-                      {formatDistanceToNow(new Date(pivot.created_at), {
-                        addSuffix: true,
-                      })}
-                    </td>
-                    <td className="px-4 py-3">
-                      {pivot.status === "pending" ? (
-                        <div>
-                          {!isActive && (
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() =>
-                                  setActiveAction({ id: pivot.id, mode: "approve" })
-                                }
-                                className="text-xs bg-green-600/20 hover:bg-green-600/30 border border-green-500/30 text-green-400 px-3 py-1.5 rounded-lg flex items-center gap-1 font-medium transition-colors"
-                              >
-                                <CheckCircle size={12} /> Approve
-                              </button>
-                              <button
-                                onClick={() =>
-                                  setActiveAction({ id: pivot.id, mode: "reject" })
-                                }
-                                className="text-xs bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 text-red-400 px-3 py-1.5 rounded-lg flex items-center gap-1 font-medium transition-colors"
-                              >
-                                <XCircle size={12} /> Reject
-                              </button>
-                            </div>
-                          )}
-                          {isActive && activeAction && (
-                            <ActionForm
-                              mode={activeAction.mode}
-                              onSubmit={(evaluated_by, notes) =>
-                                handleAction(
-                                  pivot.id,
-                                  activeAction.mode,
-                                  evaluated_by,
-                                  notes
-                                )
-                              }
-                              onCancel={() => setActiveAction(null)}
-                            />
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-gray-600 italic">
-                          {pivot.evaluated_by ? `by ${pivot.evaluated_by}` : "—"}
+      ) : pivots.length === 0 ? (
+        <div className="tm-card p-12 text-center max-w-2xl mx-auto space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-navy-50 border border-navy-200 text-navy-700 flex items-center justify-center mx-auto">
+            <GitBranch size={22} />
+          </div>
+          <div>
+            <h2 className="font-semibold text-base text-slate-900">
+              No pending pivot candidates
+            </h2>
+            <p className="text-sm text-slate-500 mt-1">
+              When scanners or entity graph expansion discover linked @handles or backup channels
+              from flagged messages, they queue here for human analyst review.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <Link to="/scan" className="tm-btn-primary text-xs">
+              <ScanSearch size={14} /> Open Channel Scanner
+            </Link>
+            <Link to="/graph" className="tm-btn-secondary text-xs">
+              <Network size={14} /> Explore Entity Graph
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="tm-card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="py-3 px-4">Type</th>
+                  <th className="py-3 px-4">Candidate Target</th>
+                  <th className="py-3 px-4">Origin Channel</th>
+                  <th className="py-3 px-4">Discovered</th>
+                  <th className="py-3 px-4 text-right">Review Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filtered.map((p) => {
+                  const isOpen = activeAction?.id === p.id;
+                  const cleanSrc = stripChannelPrefix(p.source_channel_username);
+                  return (
+                    <tr key={p.id} className="hover:bg-slate-50/70 transition-colors align-top">
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="text-[11px] font-semibold bg-navy-50 text-navy-800 border border-navy-200 px-2.5 py-0.5 rounded-full">
+                          {formatIdentType(p.candidate_type)}
                         </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-900">
+                        <div>{p.candidate_value}</div>
+                        {isOpen && activeAction && (
+                          <ActionForm
+                            mode={activeAction.mode}
+                            onConfirm={(by, notes) =>
+                              handleConfirm(p.id, activeAction.mode, by, notes)
+                            }
+                            onCancel={() => setActiveAction(null)}
+                          />
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setInspectChannel(cleanSrc)}
+                          className="font-mono text-xs text-navy-700 hover:underline inline-flex items-center gap-1"
+                        >
+                          @{cleanSrc}
+                          <ExternalLink size={11} className="opacity-60" />
+                        </button>
+                      </td>
+                      <td className="py-3.5 px-4 text-xs text-slate-500 whitespace-nowrap">
+                        {formatRelativeTime(p.created_at)}
+                      </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setActiveAction({ id: p.id, mode: "approve" })}
+                            className="tm-btn-sm bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-700"
+                          >
+                            <Check size={12} /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveAction({ id: p.id, mode: "reject" })}
+                            className="tm-btn-sm bg-white hover:bg-red-50 border-slate-300 hover:border-red-300 text-slate-600 hover:text-red-700"
+                          >
+                            <X size={12} /> Reject
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
+      )}
+
+      {inspectChannel && (
+        <ChannelDetailModal
+          usernameOrId={inspectChannel}
+          onClose={() => setInspectChannel(null)}
+        />
       )}
     </div>
   );

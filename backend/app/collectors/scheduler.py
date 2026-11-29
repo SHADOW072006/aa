@@ -164,7 +164,11 @@ class ChannelScheduler:
         collector = get_collector()
 
         now = datetime.utcnow()
-        tier_interval = _TIER_INTERVAL.get(poll_tier, settings.POLL_INTERVAL_LOW)
+        tier_interval = (
+            settings.WATCHLIST_POLL_INTERVAL_SECONDS
+            if settings.WATCHLIST_POLL_INTERVAL_SECONDS > 0
+            else _TIER_INTERVAL.get(poll_tier, settings.POLL_INTERVAL_LOW)
+        )
 
         try:
             # Load fresh channel row

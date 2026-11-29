@@ -282,15 +282,24 @@ async def add_channel_from_result(
     row = result.scalar_one_or_none()
     if not row:
         raise HTTPException(404, "Result not found")
-    from app.db.crud import upsert_channel
+    from app.db.crud import seed_channel_from_scan, upsert_channel
     ch = await upsert_channel(
         db,
         username=row.channel_username,
         telegram_id=row.telegram_id,
         title=row.channel_title,
     )
+    ch.is_active = True
+    ch.channel_status = "active"
+    await seed_channel_from_scan(db, ch, row)
     row.already_monitored = True
-    return {"channel_id": ch.id, "username": ch.username, "is_active": ch.is_active}
+    return {
+        "channel_id": ch.id,
+        "username": ch.username,
+        "is_active": ch.is_active,
+        "last_message_id": ch.last_message_id,
+        "next_poll_at": ch.next_poll_at,
+    }
 
 
 @router.get("/seeds")

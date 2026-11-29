@@ -33,6 +33,18 @@ export interface Channel {
   invite_link?: string | null;
   is_active: boolean;
   last_fetched_at: string | null;
+  next_poll_at?: string | null;
+  channel_status?: string | null;
+  poll_tier?: string | null;
+  last_message_id?: number;
+  poll_interval_days?: number;
+  scan_flagged_count?: number;
+  live_alert_count?: number;
+  total_flagged_count?: number;
+  new_messages_count?: number;
+  messages_scanned?: number;
+  risk_level?: string;
+  top_categories?: string[];
 }
 
 export interface Identifier {
@@ -143,6 +155,18 @@ export const addChannel = (username: string) =>
 export const deleteChannel = (id: number) =>
   api.delete(`/channels/${id}`);
 
+export const pollChannelNow = (channelId: number) =>
+  api
+    .post<{
+      channel_id: number;
+      username: string;
+      new_messages_processed: number;
+      last_message_id: number;
+      last_fetched_at: string;
+      next_poll_at: string;
+    }>(`/channels/${channelId}/poll-now`)
+    .then((r) => r.data);
+
 export const fetchGraph = (limit = 500) =>
   api.get<GraphData>("/graph/", { params: { limit } }).then((r) => r.data);
 
@@ -196,6 +220,7 @@ export interface SampleMessage {
   categories: string[];
   risk_level: string;
   matched_terms?: string[];
+  identifiers?: Array<{ type: string; value: string }>;
   views?: number | null;
   forwards?: number | null;
   fwd_source?: string | null;
@@ -203,6 +228,9 @@ export interface SampleMessage {
   provenance_status?: string | null;
   provenance_note?: string | null;
   evidence_hash?: string | null;
+  ocr_text?: string | null;
+  phash?: string | null;
+  is_new_watchlist?: boolean;
 }
 
 export interface ConnectedNodes {
@@ -235,9 +263,13 @@ export interface ChannelScanResult {
   sample_messages: SampleMessage[];
   connected_nodes?: ConnectedNodes;
   risk_level: "HIGH" | "MEDIUM" | "LOW";
+  severity_tier?: string;
+  is_serious?: boolean;
   seed_term: string;
   already_monitored: boolean;
   scanned_at: string;
+  composite_score?: number | null;
+  risk_explanation?: string;
 }
 
 export interface ChannelDetails {
@@ -254,6 +286,7 @@ export interface ChannelDetails {
   is_monitored: boolean;
   risk_level: "HIGH" | "MEDIUM" | "LOW";
   avg_score: number;
+  score_components?: Record<string, number> | null;
   messages_scanned: number;
   flagged_count: number;
   high_count: number;
@@ -262,6 +295,21 @@ export interface ChannelDetails {
   top_identifiers: Array<{ type: string; value: string }>;
   sample_messages: SampleMessage[];
   connected_nodes: ConnectedNodes;
+  identifier_correlations?: Array<{
+    identifier: string;
+    type: string;
+    other_channels: string[];
+  }>;
+  cross_channel_campaigns?: Array<{
+    excerpt: string;
+    other_postings: Array<{ channel: string; date: string | null }>;
+  }>;
+  last_fetched_at?: string | null;
+  next_poll_at?: string | null;
+  last_message_id?: number;
+  poll_interval_days?: number;
+  new_messages_count?: number;
+  new_alerts_count?: number;
 }
 
 export interface ChannelNetworkData {
@@ -366,6 +414,15 @@ export const getScanResultPdfUrl = (resultId: number) => `/api/scan/results/${re
 
 export const getChannelPdfUrl = (idOrUsername: string | number) =>
   `/api/channels/${encodeURIComponent(String(idOrUsername))}/export/pdf`;
+
+export const getChannelChainPdfUrl = (idOrUsername: string | number) =>
+  `/api/channels/${encodeURIComponent(String(idOrUsername))}/chain/export/pdf`;
+
+export const validateImportFile = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return api.post("/import/validate", form).then((r) => r.data);
+};
 
 
 // ── Channel Scoring & Health ──────────────────────────────────────────────────

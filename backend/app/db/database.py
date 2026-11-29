@@ -69,6 +69,7 @@ async def _migrate_sqlite_columns(conn) -> None:
             # Req 17.4 — new columns
             ("discovered_by_variant_id", "INTEGER"),
             ("composite_score", "REAL"),
+            ("last_scanned_msg_id", "INTEGER DEFAULT 0"),
         ]
         for col_name, col_type in new_scan_cols:
             if col_name not in existing_scan_cols:

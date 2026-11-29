@@ -83,6 +83,20 @@ async def lifespan(app: FastAPI):
         scam_path=settings.SCAM_LEXICON_PATH,
         extended_path=settings.EXTENDED_LEXICON_PATH,
     )
+    _ocr_warmup_task = None
+    try:
+        from app.extractors.ocr import _get_reader_hi, get_ocr_status
+
+        ocr_info = get_ocr_status()
+        if ocr_info["enabled"] and not settings.TESTING:
+            logger.info(
+                "Pre-warming EasyOCR reader (device=%s%s)...",
+                ocr_info["device"],
+                f", gpu={ocr_info['gpu_name']}" if ocr_info["gpu_name"] else "",
+            )
+            _ocr_warmup_task = asyncio.create_task(_get_reader_hi())
+    except Exception as exc:
+        logger.warning("OCR warmup skipped: %s", exc)
     global _collector_task, _discovery_task
     import os
     skip_bg = settings.TESTING or settings.DISABLE_BACKGROUND_TASKS or bool(os.getenv("PYTEST_CURRENT_TEST"))
@@ -110,7 +124,7 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("TELEGRAM credentials not set - collector disabled.")
     yield
-    for task in (_collector_task, _discovery_task):
+    for task in (_collector_task, _discovery_task, _ocr_warmup_task):
         if task:
             task.cancel()
             try: await task
@@ -136,4 +150,6 @@ app.include_router(governance_router)
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": "1.3.0"}
+    from app.extractors.ocr import get_ocr_status
+
+    return {"status": "ok", "version": "1.3.0", "ocr": get_ocr_status()}

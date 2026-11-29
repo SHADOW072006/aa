@@ -3,27 +3,83 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
   body {
-    @apply bg-gray-950 text-gray-100 font-sans;
+    @apply bg-[#f4f6fa] text-slate-800 font-sans;
+  }
+  input,
+  select,
+  textarea {
+    @apply text-slate-800;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    @apply text-slate-400;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    @apply outline-none ring-2 ring-navy-500/40 ring-offset-1 ring-offset-white;
+  }
+}
+
+@layer components {
+  .tm-label {
+    @apply text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-500;
+  }
+  .tm-card {
+    @apply bg-white border border-slate-200/90 rounded-xl shadow-card;
+  }
+  .tm-input {
+    @apply bg-white border border-slate-300 text-sm text-slate-800 rounded-lg px-3 py-2 transition-colors focus:border-navy-600 focus:outline-none disabled:opacity-50;
+  }
+  .tm-select {
+    @apply bg-white border border-slate-300 text-sm text-slate-700 rounded-lg px-3 py-1.5 transition-colors focus:border-navy-600 focus:outline-none disabled:opacity-50;
+  }
+  .tm-btn {
+    @apply inline-flex items-center justify-center gap-2 text-sm font-medium px-3.5 py-2 rounded-lg border transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .tm-btn-sm {
+    @apply inline-flex items-center justify-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .tm-btn-primary {
+    @apply tm-btn bg-navy-800 hover:bg-navy-900 border-navy-900 text-white shadow-sm;
+  }
+  .tm-btn-secondary {
+    @apply tm-btn bg-white hover:bg-slate-50 border-slate-300 text-slate-700 shadow-sm;
+  }
+  .tm-btn-danger {
+    @apply tm-btn bg-white hover:bg-red-50 border-red-300 text-red-700 shadow-sm;
+  }
+  .tm-btn-subtle {
+    @apply tm-btn bg-transparent hover:bg-slate-100 border-transparent text-slate-600;
   }
 }
 
 /* Cytoscape container */
 .cy-container {
   width: 100%;
-  height: 600px;
-  background: #0f172a;
-  border-radius: 0.5rem;
+  height: 580px;
+  background: #f8fafc;
+  border-radius: 0.75rem;
 }
 
 /* Scrollbar styling */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-track {
-  @apply bg-gray-900;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-gray-700 rounded-full;
+  @apply bg-slate-300 rounded-full;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-400;
 }

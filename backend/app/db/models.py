@@ -291,6 +291,7 @@ class ChannelScanResult(Base):
         ForeignKey("query_variants.id"), nullable=True
     )
     composite_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    last_scanned_msg_id: Mapped[Optional[int]] = mapped_column(BigInteger, default=0, nullable=True)
 
     scan_job: Mapped["ScanJob"] = relationship(back_populates="results")
 

@@ -1,15 +1,36 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Search, FileDown } from "lucide-react";
 import {
-  searchIdentifier,
-  getIdentifierSearchPdfUrl,
+  Download,
+  ExternalLink,
+  Hash,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  X,
+} from "lucide-react";
+import {
   downloadAuthenticatedPdf,
+  fetchAlerts,
+  getIdentifierSearchPdfUrl,
+  searchIdentifier,
 } from "../api/client";
-import { formatDistanceToNow } from "date-fns";
+import type { Alert } from "../api/client";
+import ChannelDetailModal from "../components/ChannelDetailModal";
+import HighlightedText from "../components/HighlightedText";
+import PageHeader from "../components/PageHeader";
+import {
+  formatCategory,
+  formatDateTime,
+  formatIdentType,
+  formatProvenance,
+  formatSource,
+  stripChannelPrefix,
+} from "../utils/formatters";
 
 interface SearchResult {
   identifier: { type: string; value: string; normalised: string };
+  linked_identifiers: Array<{ type: string; value: string; normalised: string }>;
   message: {
     id: number;
     text: string | null;
@@ -17,8 +38,10 @@ interface SearchResult {
     channel: string | null;
     channel_title: string | null;
     source: string;
+    provenance_status?: string | null;
+    evidence_hash?: string | null;
   };
-  alert: { risk_level: string; score: number } | null;
+  alert: { risk_level: string | null; score: number | null; categories: string[] } | null;
 }
 
 interface SearchResponse {
@@ -27,151 +50,380 @@ interface SearchResponse {
   results: SearchResult[];
 }
 
-const RISK_COLOR: Record<string, string> = {
-  HIGH: "text-red-400",
-  MEDIUM: "text-yellow-400",
-};
+interface SuggestedIdent {
+  type: string;
+  value: string;
+  channels: number;
+}
 
 export default function SearchPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialQ = searchParams.get("q") ?? "";
+
   const [query, setQuery] = useState(initialQ);
   const [results, setResults] = useState<SearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [suggestedIdents, setSuggestedIdents] = useState<SuggestedIdent[]>([]);
+  const [inspectChannel, setInspectChannel] = useState<string | null>(null);
 
-  const runSearch = async (q: string) => {
-    const trimmed = q.trim();
-    if (!trimmed) return;
+  const runSearch = useCallback(async (q: string) => {
+    const clean = q.trim();
+    if (clean.length < 3) {
+      setError("Enter at least 3 characters (phone, UPI ID, @handle, wallet address, or domain).");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
-      const data = await searchIdentifier(trimmed);
+      const data = await searchIdentifier(clean);
       setResults(data);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Search failed. Check the backend connection.");
+    } catch {
+      setError("Search request failed. Check that the TeleMonitor backend is running.");
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  // Load real shared / active identifiers from alerts for one-click Quick Lookup
+  useEffect(() => {
+    let cancelled = false;
+    fetchAlerts({ limit: 150 })
+      .then((alerts: Alert[]) => {
+        if (cancelled) return;
+        const map = new Map<string, { type: string; value: string; channels: Set<string> }>();
+        for (const a of alerts) {
+          for (const id of a.message?.identifiers ?? []) {
+            const key = `${id.type}:${id.normalised || id.value}`;
+            const cur = map.get(key) ?? {
+              type: id.type,
+              value: id.value,
+              channels: new Set<string>(),
+            };
+            if (a.message.channel_username) cur.channels.add(a.message.channel_username);
+            map.set(key, cur);
+          }
+        }
+        const sorted = Array.from(map.values())
+          .sort((a, b) => b.channels.size - a.channels.size)
+          .slice(0, 10)
+          .map((item) => ({
+            type: item.type,
+            value: item.value,
+            channels: item.channels.size,
+          }));
+        setSuggestedIdents(sorted);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Sync URL query param
+  useEffect(() => {
+    const urlQ = searchParams.get("q") ?? "";
+    setQuery(urlQ);
+    if (urlQ.trim().length >= 3) {
+      void runSearch(urlQ);
+    } else if (!urlQ) {
+      setResults(null);
+    }
+  }, [searchParams, runSearch]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = query.trim();
+    if (clean.length < 3) {
+      setError("Enter at least 3 characters to query identifiers.");
+      return;
+    }
+    setSearchParams({ q: clean });
   };
 
-  useEffect(() => {
-    if (initialQ.trim().length >= 3) {
-      void runSearch(initialQ);
-    }
-  }, [initialQ]);
-
-  const handleSearch = () => void runSearch(query);
+  const triggerPreset = (val: string) => {
+    setQuery(val);
+    setSearchParams({ q: val });
+  };
 
   const handleExportPdf = async () => {
-    if (!results?.query) return;
+    if (!results) return;
     setDownloadingPdf(true);
-    setError(null);
     try {
       const safe = results.query.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 40) || "identifier";
       await downloadAuthenticatedPdf(
         getIdentifierSearchPdfUrl(results.query),
         `telemonitor_identifier_${safe}.pdf`
       );
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "PDF export failed.");
     } finally {
       setDownloadingPdf(false);
     }
   };
 
+  const groupedSummary = useMemo(() => {
+    if (!results) return { uniqueChannels: 0, highAlerts: 0 };
+    const ch = new Set(results.results.map((r) => r.message.channel).filter(Boolean));
+    const hi = results.results.filter((r) => r.alert?.risk_level === "HIGH").length;
+    return { uniqueChannels: ch.size, highAlerts: hi };
+  }, [results]);
+
   return (
-    <div className="p-6 max-w-4xl mx-auto">
-      <h1 className="text-xl font-bold text-white mb-1">Identifier Search</h1>
-      <p className="text-sm text-gray-500 mb-5">
-        Find all posts containing a phone number, UPI ID, Telegram handle or crypto wallet, and export a PDF usage report.
-      </p>
+    <div className="p-6 max-w-6xl mx-auto">
+      <PageHeader
+        section="Entity Intelligence"
+        title="Identifier Search"
+        description="Trace phone numbers, UPI VPAs, Telegram handles, crypto wallets, and URLs across all ingested intelligence."
+        icon={Search}
+      />
 
-      {/* Search input */}
-      <div className="flex gap-2 mb-6">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={16} />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-            placeholder="+919876543210 · user@paytm · @username · 1A1zP1..."
-            className="w-full bg-gray-800 border border-gray-700 text-sm text-white rounded-lg pl-9 pr-4 py-2.5 outline-none focus:border-blue-500 transition-colors"
-          />
-        </div>
-        <button
-          onClick={handleSearch}
-          disabled={loading || !query.trim()}
-          className="bg-blue-600 hover:bg-blue-700 text-white text-sm px-5 py-2.5 rounded-lg disabled:opacity-50 transition-colors"
-        >
-          {loading ? "…" : "Search"}
-        </button>
-      </div>
-
-      {error && <p className="text-red-400 text-sm mb-4">{error}</p>}
-
-      {/* Results */}
-      {results && (
-        <>
-          <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-            <p className="text-sm text-gray-400">
-              {results.count} result{results.count !== 1 ? "s" : ""} for{" "}
-              <span className="text-white font-mono">{results.query}</span>
-            </p>
-            {results.count > 0 && (
+      {/* Search Card */}
+      <div className="tm-card p-5 mb-6 space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-wrap gap-2.5">
+          <div className="relative flex-1 min-w-[260px]">
+            <Search size={16} className="absolute left-3.5 top-3 text-slate-400" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Enter phone number, UPI ID (e.g. name@oksbi), @handle, USDT wallet, or domain..."
+              className="tm-input w-full pl-10 pr-9 py-2.5 text-sm font-mono"
+            />
+            {query && (
               <button
-                onClick={handleExportPdf}
-                disabled={downloadingPdf}
-                className="flex items-center gap-1.5 text-xs bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 text-red-300 px-3 py-1.5 rounded-lg font-medium transition-colors disabled:opacity-50"
-                title="Download PDF report showing where this identifier is used"
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setSearchParams({});
+                  setResults(null);
+                  setError(null);
+                }}
+                className="absolute right-3 top-3 text-slate-400 hover:text-slate-700"
+                aria-label="Clear search query"
               >
-                <FileDown size={13} />
-                {downloadingPdf ? "Generating PDF…" : "Export PDF Report"}
+                <X size={15} />
               </button>
             )}
           </div>
-          {results.count === 0 ? (
-            <div className="text-gray-600 text-sm py-8 text-center">No matches found.</div>
-          ) : (
-            <div className="space-y-3">
-              {results.results.map((r, i) => (
-                <div
-                  key={i}
-                  className="bg-gray-900 border border-gray-800 rounded-xl p-4"
+          <button
+            type="submit"
+            disabled={loading}
+            className="tm-btn-primary px-6 py-2.5"
+          >
+            {loading ? "Searching..." : "Trace Identifier"}
+          </button>
+        </form>
+
+        {/* Quick Lookup populated from live ingested alerts */}
+        <div>
+          <p className="tm-label mb-2 flex items-center gap-1.5">
+            <Sparkles size={12} className="text-navy-700" />
+            Quick Lookup from Active Intelligence
+          </p>
+          {suggestedIdents.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {suggestedIdents.map((item) => (
+                <button
+                  key={`${item.type}-${item.value}`}
+                  type="button"
+                  onClick={() => triggerPreset(item.value)}
+                  className="inline-flex items-center gap-1.5 text-xs bg-slate-50 hover:bg-navy-50 border border-slate-200 hover:border-navy-300 text-slate-700 hover:text-navy-900 px-2.5 py-1 rounded-lg transition-colors"
                 >
-                  <div className="flex items-start gap-3 mb-2">
-                    <span className="text-xs bg-blue-900/40 border border-blue-700/30 text-blue-300 px-2 py-0.5 rounded font-mono">
-                      {r.identifier.type}
+                  <span className="text-[10px] font-semibold uppercase text-slate-500">
+                    {formatIdentType(item.type)}
+                  </span>
+                  <span className="font-mono font-medium">{item.value}</span>
+                  {item.channels > 1 && (
+                    <span className="text-[10px] bg-navy-100 text-navy-800 px-1.5 rounded-full font-semibold">
+                      {item.channels} ch
                     </span>
-                    <span className="text-sm font-mono text-white break-all">
-                      {r.identifier.value}
-                    </span>
-                    {r.alert && (
-                      <span
-                        className={`ml-auto text-xs font-bold ${RISK_COLOR[r.alert.risk_level] ?? "text-gray-400"}`}
-                      >
-                        {r.alert.risk_level} ({(r.alert.score * 100).toFixed(0)}%)
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-gray-400 mb-1">
-                    <span className="text-blue-400">@{r.message.channel}</span>
-                    {r.message.channel_title && (
-                      <span className="text-gray-600 ml-1">{r.message.channel_title}</span>
-                    )}{" "}
-                    · {formatDistanceToNow(new Date(r.message.created_at), { addSuffix: true })}
-                    {" "}· <span className="text-gray-600">{r.message.source}</span>
-                  </p>
-                  <p className="text-sm text-gray-300 font-mono whitespace-pre-wrap break-words line-clamp-3">
-                    {r.message.text || "[no text]"}
-                  </p>
-                </div>
+                  )}
+                </button>
               ))}
             </div>
+          ) : (
+            <p className="text-xs text-slate-400">
+              No extracted identifiers indexed yet. Run a scan or import a dataset to populate
+              quick lookups.
+            </p>
           )}
-        </>
+        </div>
+
+        {error && (
+          <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
+            {error}
+          </div>
+        )}
+      </div>
+
+      {/* Results */}
+      {results && (
+        <div className="space-y-4">
+          <div className="tm-card px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span className="text-slate-600">
+                <strong className="text-slate-900 tabular-nums">{results.count}</strong>{" "}
+                intercept{results.count !== 1 ? "s" : ""} matching{" "}
+                <span className="font-mono font-semibold text-navy-900 bg-navy-50 border border-navy-200 px-2 py-0.5 rounded">
+                  {results.query}
+                </span>
+              </span>
+              {results.count > 0 && (
+                <span className="text-xs text-slate-500">
+                  across {groupedSummary.uniqueChannels} channel
+                  {groupedSummary.uniqueChannels !== 1 ? "s" : ""} · {groupedSummary.highAlerts} high
+                  risk
+                </span>
+              )}
+            </div>
+
+            {results.count > 0 && (
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                disabled={downloadingPdf}
+                className="tm-btn-secondary text-xs"
+              >
+                <Download size={13} />
+                {downloadingPdf ? "Exporting PDF..." : "Export PDF Dossier"}
+              </button>
+            )}
+          </div>
+
+          {results.count === 0 ? (
+            <div className="tm-card text-center py-14 px-4">
+              <p className="text-sm font-medium text-slate-700">
+                No intercepts matched "{results.query}"
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Try searching a partial phone number, UPI handle, or wallet prefix.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {results.results.map((r, i) => {
+                const prov = formatProvenance(r.message.provenance_status);
+                const chName = r.message.channel ? stripChannelPrefix(r.message.channel) : null;
+                return (
+                  <div
+                    key={`${r.message.id}-${i}`}
+                    className={`tm-card p-5 space-y-3 border-l-4 ${
+                      r.alert?.risk_level === "HIGH"
+                        ? "border-l-red-600"
+                        : r.alert?.risk_level === "MEDIUM"
+                        ? "border-l-amber-500"
+                        : "border-l-navy-600"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {r.alert?.risk_level && (
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
+                              r.alert.risk_level === "HIGH"
+                                ? "bg-red-50 text-red-700 border-red-200"
+                                : "bg-amber-50 text-amber-800 border-amber-200"
+                            }`}
+                          >
+                            <ShieldAlert size={11} />
+                            {r.alert.risk_level}
+                            {r.alert.score != null && ` · ${Math.round(r.alert.score * 100)}%`}
+                          </span>
+                        )}
+
+                        <span className="text-[11px] font-mono font-semibold bg-navy-50 text-navy-900 border border-navy-200 px-2.5 py-0.5 rounded-md">
+                          {formatIdentType(r.identifier.type)}: {r.identifier.value}
+                        </span>
+
+                        {chName && (
+                          <button
+                            type="button"
+                            onClick={() => setInspectChannel(chName)}
+                            className="font-mono text-xs font-semibold text-navy-800 hover:underline inline-flex items-center gap-1"
+                          >
+                            @{chName}
+                            <ExternalLink size={11} className="opacity-60" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 text-xs text-slate-500">
+                        <span>{formatSource(r.message.source)}</span>
+                        <span>·</span>
+                        <span>{formatDateTime(r.message.created_at)}</span>
+                      </div>
+                    </div>
+
+                    {r.alert?.categories && r.alert.categories.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {r.alert.categories.map((cat) => (
+                          <span
+                            key={cat}
+                            className="text-[11px] bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-full font-medium"
+                          >
+                            {formatCategory(cat)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {r.message.text && (
+                      <p className="text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-xl p-3.5 whitespace-pre-wrap leading-relaxed">
+                        <HighlightedText text={r.message.text} terms={[results.query]} />
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {r.linked_identifiers.length > 0 && (
+                          <>
+                            <span className="text-slate-500 font-medium mr-1">
+                              Co-occurring identifiers:
+                            </span>
+                            {r.linked_identifiers.map((lid, idx) => (
+                              <button
+                                key={`${lid.type}-${lid.value}-${idx}`}
+                                type="button"
+                                onClick={() => triggerPreset(lid.value)}
+                                className="font-mono text-[11px] bg-white hover:bg-navy-50 border border-slate-200 hover:border-navy-300 text-slate-800 px-2 py-0.5 rounded-md transition-colors"
+                              >
+                                {formatIdentType(lid.type)}: {lid.value}
+                              </button>
+                            ))}
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                        {r.message.provenance_status && (
+                          <span className="bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
+                            {prov.label}
+                          </span>
+                        )}
+                        {r.message.evidence_hash && (
+                          <span
+                            className="font-mono inline-flex items-center gap-1"
+                            title={r.message.evidence_hash}
+                          >
+                            <Hash size={10} />
+                            {r.message.evidence_hash.slice(0, 12)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {inspectChannel && (
+        <ChannelDetailModal
+          usernameOrId={inspectChannel}
+          onClose={() => setInspectChannel(null)}
+        />
       )}
     </div>
   );

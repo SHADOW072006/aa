@@ -1,447 +1,604 @@
 import { useState } from "react";
-import { formatDistanceToNow } from "date-fns";
 import {
-  AlertTriangle, ArrowRight, AtSign, Bitcoin, CheckCircle, ChevronDown, ChevronRight,
-  Copy, Check, CreditCard, Flame, Forward, Globe, Landmark, Phone, ShieldCheck,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Forward,
+  Globe,
+  Hash,
+  Image as ImageIcon,
+  Layers,
+  Network,
+  Phone,
+  ShieldAlert,
+  User,
 } from "lucide-react";
 import type { Alert } from "../api/client";
 import type { AlertOccurrence } from "../utils/alertGrouping";
 import { provenanceNote } from "../utils/provenance";
-import DispositionControls from "./DispositionControls";
+import {
+  formatCategory,
+  formatDateTime,
+  formatEnumLabel,
+  formatIdentType,
+  formatProvenance,
+  formatReasonCode,
+  formatRelativeTime,
+  formatSource,
+  stripChannelPrefix,
+} from "../utils/formatters";
+import HighlightedText from "./HighlightedText";
+import DispositionControls, {
+  DISPOSITION_BADGE,
+  formatDispositionLabel,
+} from "./DispositionControls";
 
 interface Props {
   alert: Alert;
-  /** Other channels where the same content was flagged (grouped display). */
   occurrences?: AlertOccurrence[];
-  onReview?: (id: number) => void;
+  onReview: (id: number) => void;
   onInspectChannel?: (username: string) => void;
-  onDispositionSet?: (id: number, newDisposition: string) => void;
+  onDispositionSet?: (alertId: number, newDisposition: string) => void;
+  onSelectCategory?: (category: string) => void;
 }
 
-const RISK_STYLES: Record<string, string> = {
-  HIGH: "border-l-4 border-red-500 bg-red-950/20",
-  MEDIUM: "border-l-4 border-amber-500 bg-amber-950/10",
+const IDENT_BADGE: Record<string, string> = {
+  phone: "bg-red-50 text-red-700 border-red-200",
+  upi: "bg-amber-50 text-amber-800 border-amber-200",
+  handle: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  wallet_usdt: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  wallet_btc: "bg-orange-50 text-orange-800 border-orange-200",
+  wallet_eth: "bg-blue-50 text-blue-800 border-blue-200",
+  bank_account: "bg-slate-100 text-slate-800 border-slate-300",
+  ifsc: "bg-slate-100 text-slate-700 border-slate-200",
+  site: "bg-sky-50 text-sky-700 border-sky-200",
+  email: "bg-teal-50 text-teal-700 border-teal-200",
 };
 
-const RISK_BADGE: Record<string, string> = {
-  HIGH: "bg-red-500/15 text-red-400 border border-red-500/30",
-  MEDIUM: "bg-amber-500/15 text-amber-400 border border-amber-500/30",
+const PROVENANCE_CLS: Record<"emerald" | "amber" | "slate", string> = {
+  emerald: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  amber: "bg-amber-50 text-amber-800 border-amber-200",
+  slate: "bg-slate-100 text-slate-600 border-slate-200",
 };
 
-const SCORE_COLOR: Record<string, string> = {
-  HIGH: "text-red-400",
-  MEDIUM: "text-amber-400",
-};
-
-const DISPOSITION_BADGE: Record<string, string> = {
-  confirmed_threat: "bg-red-500/20 text-red-400 border border-red-500/30",
-  false_positive: "bg-green-500/20 text-green-400 border border-green-500/30",
-  needs_review: "bg-amber-500/20 text-amber-400 border border-amber-500/30",
-  escalated: "bg-purple-500/20 text-purple-400 border border-purple-500/30",
-};
-
-function dispositionLabel(value: string): string {
-  const labels: Record<string, string> = {
-    confirmed_threat: "Confirmed Threat",
-    false_positive: "False Positive",
-    needs_review: "Needs Review",
-    escalated: "Escalated",
-  };
-  return labels[value] ?? value.replace(/_/g, " ");
-}
-
-const IDENT_ICON: Record<string, React.ReactNode> = {
-  phone: <Phone size={12} />,
-  upi: <CreditCard size={12} />,
-  handle: <AtSign size={12} />,
-  wallet_btc: <Bitcoin size={12} />,
-  wallet_eth: <Bitcoin size={12} />,
-  wallet_usdt: <Bitcoin size={12} />,
-  bank_account: <Landmark size={12} />,
-  ifsc: <Landmark size={12} />,
-  site: <Globe size={12} />,
-  bank_card: <CreditCard size={12} />,
-  imei: <ShieldCheck size={12} />,
-};
-
-const IDENT_LABEL: Record<string, string> = {
-  phone: "phone",
-  upi: "UPI",
-  handle: "handle",
-  wallet_usdt: "USDT",
-  wallet_btc: "BTC",
-  wallet_eth: "ETH",
-  bank_account: "account",
-  ifsc: "IFSC",
-  site: "site",
-  bank_card: "card",
-  imei: "IMEI",
-};
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Highlight matched lexicon terms inside the post text. */
-function HighlightedText({ text, terms }: { text: string; terms: Array<{ term: string }> }) {
-  const needles = Array.from(
-    new Set(
-      terms
-        .map((t) => t.term.replace(/^emoji:/, "").trim())
-        .filter((t) => Array.from(t).length >= 2)
-    )
-  ).sort((a, b) => b.length - a.length);
-  if (!needles.length) return <>{text}</>;
-  let re: RegExp;
-  try {
-    re = new RegExp(`(${needles.map(escapeRegExp).join("|")})`, "gi");
-  } catch {
-    return <>{text}</>;
-  }
-  const parts = text.split(re);
-  const lower = new Set(needles.map((n) => n.toLowerCase()));
-  return (
-    <>
-      {parts.map((part, i) =>
-        part && lower.has(part.toLowerCase()) ? (
-          <mark key={i} className="bg-orange-500/25 text-orange-200 rounded-[3px] px-0.5">
-            {part}
-          </mark>
-        ) : (
-          <span key={i}>{part}</span>
-        )
-      )}
-    </>
-  );
-}
-
-/** Collapse a whole-block duplication inside one line ("X X" -> "X"). */
-function dedupeBlock(text: string): string {
-  const t = text.trim();
-  if (t.length < 50) return t;
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9\u0080-\uffff]/g, "");
-  const half = Math.floor(t.length / 2);
-  for (let n = half; n >= 25; n--) {
-    const first = t.slice(0, n).trim();
-    const second = t.slice(n).trim();
-    if (first.length >= 25 && norm(first).length >= 20 && norm(first) === norm(second)) return first;
-  }
-  return t;
-}
-
-/** OCR text arrives with repeated lines/blocks from the recogniser — keep first occurrence. */
-function cleanOcrLines(ocr: string): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const line of ocr.split(/\r?\n/)) {
-    const t = dedupeBlock(line.trim());
-    if (!t) continue;
-    const k = t.toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(t);
-  }
-  return out;
-}
-
-function CopyChip({ value, label, icon }: { value: string; label?: string; icon?: React.ReactNode }) {
+function CopyChip({
+  value,
+  badge,
+  cls,
+}: {
+  value: string;
+  badge: string;
+  cls: string;
+}) {
   const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(value);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+
   return (
     <button
       type="button"
-      onClick={() => {
-        navigator.clipboard?.writeText(value);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1200);
-      }}
-      title={`Copy: ${value}`}
-      className="inline-flex items-center gap-1.5 text-xs bg-gray-800/80 border border-gray-700 text-gray-300 px-2 py-0.5 rounded font-mono hover:border-gray-500 hover:text-white transition-colors"
+      onClick={handleCopy}
+      title="Copy identifier value"
+      className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border font-mono transition-colors hover:brightness-95 ${cls}`}
     >
-      {icon}
-      {label ?? value}
-      {copied ? <Check size={11} className="text-green-400" /> : <Copy size={10} className="text-gray-600" />}
+      {badge === "Phone" ? (
+        <Phone size={11} className="shrink-0" />
+      ) : badge === "UPI" ? (
+        <CreditCard size={11} className="shrink-0" />
+      ) : badge === "Handle" ? (
+        <User size={11} className="shrink-0" />
+      ) : (
+        <Globe size={11} className="shrink-0" />
+      )}
+      <span className="font-sans text-[10px] font-semibold uppercase tracking-wide opacity-75">
+        {badge}
+      </span>
+      <span className="truncate max-w-[200px]">{value}</span>
+      {copied ? (
+        <Check size={11} className="text-emerald-600 shrink-0" />
+      ) : (
+        <Copy size={11} className="opacity-50 shrink-0" />
+      )}
     </button>
   );
 }
 
-function Section({ title, children, defaultOpen = false }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
-  return (
-    <details className="mt-2 group">
-      <summary className="flex items-center gap-1 text-xs text-gray-500 cursor-pointer hover:text-gray-300 select-none list-none">
-        <ChevronRight size={12} className="group-open:hidden" />
-        <ChevronDown size={12} className="hidden group-open:block" />
-        {title}
-      </summary>
-      <div className="mt-2">{children}</div>
-    </details>
-  );
-}
-
-export default function AlertCard({ alert, occurrences, onReview, onInspectChannel, onDispositionSet }: Props) {
-  const msg = alert.message;
-  const ago = formatDistanceToNow(new Date(alert.created_at), { addSuffix: true });
+export default function AlertCard({
+  alert,
+  occurrences,
+  onReview,
+  onInspectChannel,
+  onDispositionSet,
+  onSelectCategory,
+}: Props) {
+  const [showForensics, setShowForensics] = useState(false);
+  const [showDisposition, setShowDisposition] = useState(false);
   const [showFullText, setShowFullText] = useState(false);
   const [showFullOcr, setShowFullOcr] = useState(false);
 
-  const rawText = msg.raw_content_redacted ? null : (msg.text || "").trim();
-  const bodyText = rawText || "[no text — content only in attached image]";
-  const textClamped = !showFullText && bodyText.length > 420;
-  const shownText = textClamped ? bodyText.slice(0, 420) : bodyText;
+  const isHigh = alert.risk_level === "HIGH";
+  const pctScore = Math.round(alert.score * 100);
 
-  const ocrLines = msg.ocr_text ? cleanOcrLines(msg.ocr_text) : [];
-  const ocrShown = showFullOcr ? ocrLines : ocrLines.slice(0, 3);
+  const msg = alert.message;
+  const rawText = msg.text ?? "";
+  const isLongText = rawText.length > 420;
+  const visibleText = isLongText && !showFullText ? rawText.slice(0, 420) + "..." : rawText;
 
-  const otherChannels = (occurrences ?? []).filter(
-    (o) => o.channel_username !== msg.channel_username
-  );
-  const sharedIdent = alert.shared_identifier_channels ?? [];
+  const ocrText = msg.ocr_text ?? "";
+  const isLongOcr = ocrText.length > 260;
+  const visibleOcr = isLongOcr && !showFullOcr ? ocrText.slice(0, 260) + "..." : ocrText;
+
+  const postedDate = msg.created_at || alert.created_at;
+  const ingestedDiffHours =
+    msg.created_at && alert.created_at
+      ? Math.abs(new Date(alert.created_at).getTime() - new Date(msg.created_at).getTime()) /
+        3_600_000
+      : 0;
+
+  const cleanUsername = stripChannelPrefix(msg.channel_username);
+  const cleanTitle = msg.channel_title?.trim() ?? "";
+  const showDistinctTitle =
+    cleanTitle.length > 0 &&
+    stripChannelPrefix(cleanTitle).toLowerCase() !== cleanUsername.toLowerCase();
+
+  const provenance = formatProvenance(msg.provenance_status);
+  const provNote = provenanceNote(msg.provenance_status, msg.provenance_note);
+  const reasonCodes = alert.evidence?.reason_codes ?? [];
+  const matchedTerms = alert.evidence?.matched_terms ?? [];
 
   return (
-    <div className={`rounded-xl p-4 ${RISK_STYLES[alert.risk_level] ?? "border-l-4 border-gray-600 bg-gray-900/60"}`}>
-      {/* ── Header: risk · channel · time ─────────────────────────────────── */}
-      <div className="flex items-center gap-2.5 flex-wrap">
-        <span className={`text-[11px] font-bold tracking-wide px-2 py-0.5 rounded-full ${RISK_BADGE[alert.risk_level]}`}>
-          {alert.risk_level === "HIGH" ? <Flame size={10} className="inline mr-1 -mt-0.5" /> : <AlertTriangle size={10} className="inline mr-1 -mt-0.5" />}
-          {alert.risk_level}
-        </span>
-        <span className={`text-sm font-bold font-mono ${SCORE_COLOR[alert.risk_level] ?? "text-gray-300"}`}>
-          {(alert.score * 100).toFixed(0)}
-        </span>
-        <button
-          onClick={() => onInspectChannel?.(msg.channel_username)}
-          className="text-sm text-blue-400 hover:text-blue-300 font-semibold hover:underline transition-colors truncate max-w-[240px]"
-          title="Inspect channel dossier"
-        >
-          {msg.channel_title || `@${msg.channel_username}`}
-        </button>
-        <span className="text-xs text-gray-600 font-mono">@{msg.channel_username}</span>
-        {msg.source && (
-          <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400 border border-slate-700">
-            {msg.source.replace(/_/g, " ")}
-          </span>
-        )}
-        {msg.forwarded_from && (
-          <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-indigo-950/60 text-indigo-300 border border-indigo-700/40" title={`Forwarded from ${msg.forwarded_from}`}>
-            <Forward size={10} />
-            forwarded
-          </span>
-        )}
-        {alert.disposition && (
-          <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${DISPOSITION_BADGE[alert.disposition] ?? "bg-gray-700 text-gray-300 border border-gray-600"}`}>
-            {dispositionLabel(alert.disposition)}
-          </span>
-        )}
-        <span className="text-xs text-gray-600 ml-auto shrink-0">{ago}</span>
-        {alert.is_reviewed ? (
-          <span className="text-xs text-green-400 flex items-center gap-1 shrink-0">
-            <CheckCircle size={13} /> Reviewed
-          </span>
-        ) : (
-          onReview && (
-            <button
-              onClick={() => onReview(alert.id)}
-              className="text-xs bg-gray-800/80 hover:bg-gray-700 border border-gray-700 text-gray-300 px-2.5 py-1 rounded-lg transition-colors shrink-0"
-            >
-              Mark reviewed
-            </button>
-          )
-        )}
-      </div>
-
-      {/* ── Cross-channel strip (the syndicate signal) ────────────────────── */}
-      {(otherChannels.length > 0 || (alert.similar_channels_count ?? 0) > 0 || sharedIdent.length > 0) && (
-        <div className="mt-2.5 flex items-center gap-2 flex-wrap text-xs bg-purple-950/30 border border-purple-800/40 rounded-lg px-2.5 py-1.5">
-          <span className="text-purple-300 font-semibold">
-            {otherChannels.length > 0
-              ? `Same content flagged in ${otherChannels.length + 1} channels`
-              : `Similar post seen in ${alert.similar_channels_count} channels`}
-          </span>
-          {otherChannels.slice(0, 6).map((o) => (
-            <button
-              key={o.alert_id}
-              onClick={() => onInspectChannel?.(o.channel_username)}
-              className="text-[11px] font-mono bg-purple-900/40 text-purple-200 border border-purple-700/50 px-1.5 py-0.5 rounded hover:border-purple-400 transition-colors"
-            >
-              @{o.channel_username}
-            </button>
-          ))}
-          {sharedIdent.length > 0 && (
-            <span className="text-[11px] text-amber-300" title={`Shared contact infrastructure with: ${sharedIdent.join(", ")}`}>
-              · shared contacts with {sharedIdent.length} channel{sharedIdent.length > 1 ? "s" : ""}
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* ── Post text (the hero) ──────────────────────────────────────────── */}
-      <p className="mt-3 text-[15px] leading-relaxed text-gray-100 whitespace-pre-wrap break-words">
-        {msg.raw_content_redacted ? (
-          <span className="text-gray-500 italic">[Raw content hidden — operator authentication required]</span>
-        ) : (
-          <HighlightedText text={shownText} terms={alert.evidence?.matched_terms ?? []} />
-        )}
-        {textClamped && (
-          <button
-            onClick={() => setShowFullText(true)}
-            className="ml-2 text-xs text-blue-400 hover:text-blue-300 inline-flex items-center gap-0.5"
+    <article
+      className={`tm-card overflow-hidden border-l-4 transition-shadow hover:shadow-md ${
+        isHigh ? "border-l-red-600" : "border-l-amber-500"
+      }`}
+    >
+      {/* Header Row */}
+      <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span
+            className={`inline-flex items-center gap-1 text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
+              isHigh
+                ? "bg-red-50 text-red-700 border-red-200"
+                : "bg-amber-50 text-amber-800 border-amber-200"
+            }`}
           >
-            Show more <ArrowRight size={11} />
-          </button>
-        )}
-        {showFullText && bodyText.length > 420 && (
-          <button onClick={() => setShowFullText(false)} className="ml-2 text-xs text-gray-500 hover:text-gray-300">
-            Show less
-          </button>
-        )}
-      </p>
+            <ShieldAlert size={11} />
+            {alert.risk_level}
+          </span>
 
-      {/* ── OCR: text recovered from the attached image ───────────────────── */}
-      {ocrLines.length > 0 && (
-        <div className="mt-2.5 rounded-lg border border-cyan-800/30 bg-cyan-950/20 px-3 py-2">
-          <p className="text-[10px] uppercase tracking-widest text-cyan-500/80 mb-1">From image (OCR)</p>
-          <p className={`text-[13px] leading-relaxed text-cyan-100/80 whitespace-pre-wrap break-words ${showFullOcr ? "" : "line-clamp-3"}`}>
-            {ocrShown.join("\n")}
-          </p>
-          {ocrLines.length > 3 && (
+          <span className="font-mono text-xs font-semibold text-navy-900 bg-navy-50 border border-navy-200 px-2 py-0.5 rounded-md tabular-nums">
+            {pctScore}%
+          </span>
+
+          {onInspectChannel ? (
             <button
-              onClick={() => setShowFullOcr((v) => !v)}
-              className="mt-1 text-[11px] text-cyan-400/80 hover:text-cyan-300"
+              type="button"
+              onClick={() => onInspectChannel(cleanUsername)}
+              className="font-mono text-sm font-semibold text-navy-800 hover:text-navy-600 hover:underline inline-flex items-center gap-1"
             >
-              {showFullOcr ? "Show less" : `Show all ${ocrLines.length} lines`}
+              @{cleanUsername}
+              <ExternalLink size={12} className="opacity-60" />
             </button>
+          ) : (
+            <span className="font-mono text-sm font-semibold text-navy-800">
+              @{cleanUsername}
+            </span>
+          )}
+
+          {showDistinctTitle && (
+            <span className="text-xs text-slate-600 truncate max-w-[220px]" title={cleanTitle}>
+              {cleanTitle}
+            </span>
+          )}
+
+          {occurrences && occurrences.length > 1 && (
+            <span
+              className="inline-flex items-center gap-1 text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full"
+              title="Identical message content seen across multiple channels"
+            >
+              <Layers size={11} />
+              {occurrences.length} channels
+            </span>
           )}
         </div>
-      )}
 
-      {/* ── Provenance warning (only when something is off) ───────────────── */}
-      {provenanceNote(msg.provenance_status, msg.provenance_note) &&
-        msg.provenance_status !== "verified_hashes" && msg.provenance_status !== "hash_backfilled" && (
-          <p className="mt-2.5 text-xs text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded px-2 py-1">
-            {provenanceNote(msg.provenance_status, msg.provenance_note)}
-          </p>
-        )}
-
-      {/* ── Identifiers (copy-on-click) + categories ──────────────────────── */}
-      {(msg.identifiers.length > 0 || alert.categories.length > 0) && (
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          {msg.identifiers.map((ident, i) => (
-            <CopyChip
-              key={`id${i}`}
-              value={ident.normalised || ident.value}
-              label={ident.value}
-              icon={
-                <>
-                  {IDENT_ICON[ident.type] ?? null}
-                  {IDENT_LABEL[ident.type] && (
-                    <span className="text-[9px] uppercase text-gray-500 font-sans">{IDENT_LABEL[ident.type]}</span>
-                  )}
-                </>
-              }
-            />
-          ))}
-          {alert.categories.map((cat) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {alert.disposition && (
             <span
-              key={cat}
-              className="text-[11px] bg-gray-800/70 text-gray-400 border border-gray-700/70 px-2 py-0.5 rounded-full"
+              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                DISPOSITION_BADGE[alert.disposition] ??
+                "bg-slate-100 text-slate-700 border border-slate-200"
+              }`}
             >
-              {cat.replace(/_/g, " ")}
+              {formatDispositionLabel(alert.disposition)}
             </span>
-          ))}
-        </div>
-      )}
+          )}
 
-      {/* ── Collapsible: occurrences · evidence chain · score · disposition ── */}
-      <div className="mt-2 border-t border-gray-800/70 pt-1">
-        {otherChannels.length > 0 && (
-          <Section title={`All occurrences (${otherChannels.length + 1})`}>
-            <div className="space-y-1">
-              {[{ channel_username: msg.channel_username, channel_title: msg.channel_title, created_at: alert.created_at, score: alert.score, risk_level: alert.risk_level }, ...otherChannels].map(
-                (o, i) => (
-                  <div key={i} className="flex items-center gap-2 text-xs text-gray-400 bg-gray-900/60 border border-gray-800 rounded px-2 py-1">
-                    <span className={o.risk_level === "HIGH" ? "text-red-400 font-semibold" : "text-amber-400"}>
-                      {(o.score * 100).toFixed(0)}
-                    </span>
-                    <button
-                      onClick={() => onInspectChannel?.(o.channel_username)}
-                      className="font-mono text-gray-300 hover:text-blue-300 hover:underline"
-                    >
-                      @{o.channel_username}
-                    </button>
-                    <span className="text-gray-600 ml-auto">{formatDistanceToNow(new Date(o.created_at), { addSuffix: true })}</span>
-                  </div>
-                )
-              )}
-            </div>
-          </Section>
-        )}
+          {alert.is_reviewed ? (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+              <CheckCircle2 size={11} />
+              Reviewed
+            </span>
+          ) : (
+            <span className="text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 px-2.5 py-0.5 rounded-full">
+              Pending Review
+            </span>
+          )}
 
-        <Section title="Evidence chain & provenance">
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-400 bg-gray-950/60 border border-gray-800 rounded-lg p-2.5">
-            {msg.evidence_hash && <CopyChip value={String(msg.evidence_hash)} label={`ev_hash: ${String(msg.evidence_hash).slice(0, 10)}…`} />}
-            {msg.original_text_hash && <CopyChip value={String(msg.original_text_hash)} label={`text: ${String(msg.original_text_hash).slice(0, 10)}…`} />}
-            {msg.media_hash && <CopyChip value={String(msg.media_hash)} label={`media: ${String(msg.media_hash).slice(0, 10)}…`} />}
-            {typeof alert.observation_count === "number" && (
-              <span className="bg-gray-800/60 border border-gray-700/70 px-1.5 py-0.5 rounded">observed {alert.observation_count}×</span>
-            )}
-            {alert.scoring_version && (
-              <span className="bg-gray-800/60 border border-gray-700/70 px-1.5 py-0.5 rounded">scorer: {alert.scoring_version}</span>
-            )}
-            {msg.provenance_status && (
-              <span className="bg-gray-800/60 border border-gray-700/70 px-1.5 py-0.5 rounded">
-                provenance: {msg.provenance_status}
-                {provenanceNote(msg.provenance_status, msg.provenance_note) ? ` — ${provenanceNote(msg.provenance_status, msg.provenance_note)}` : ""}
+          {alert.lifecycle_state &&
+            alert.lifecycle_state !== "active" &&
+            alert.lifecycle_state !== "open" && (
+              <span className="text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-full">
+                {formatEnumLabel(alert.lifecycle_state)}
               </span>
             )}
-            {alert.lifecycle_state && alert.lifecycle_state !== "active" && (
-              <span className="bg-gray-800/60 border border-gray-700/70 px-1.5 py-0.5 rounded">lifecycle: {alert.lifecycle_state}</span>
-            )}
-            {(alert.legacy_categories?.length ?? 0) > 0 && (
-              <span className="bg-gray-800/60 border border-gray-700/70 px-1.5 py-0.5 rounded">legacy: {alert.legacy_categories!.join(", ")}</span>
+
+          <div className="text-right text-[11px] text-slate-500 pl-1">
+            <span title={`Posted: ${formatDateTime(postedDate)} | Ingested: ${formatDateTime(alert.created_at)}`}>
+              Posted {formatDateTime(postedDate)} ({formatRelativeTime(postedDate)})
+            </span>
+            {ingestedDiffHours >= 1 && (
+              <span className="hidden xl:inline text-slate-400">
+                {" "}
+                · Logged {formatRelativeTime(alert.created_at)}
+              </span>
             )}
           </div>
-        </Section>
+        </div>
+      </div>
 
-        {(alert.evidence?.scoring_version || (alert.evidence?.matched_terms?.length ?? 0) > 0) && (
-          <Section title={`Score breakdown (${alert.evidence?.matched_terms?.length ?? 0} matched terms)`}>
-            {alert.evidence?.scoring_version && (
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs bg-gray-950/60 border border-gray-800 rounded-lg p-2.5">
-                <div><span className="text-gray-500 block">Category Conf</span><span className="font-mono text-gray-200">{((alert.evidence.category_confidence ?? 0) * 100).toFixed(0)}%</span></div>
-                <div><span className="text-gray-500 block">Intent Conf</span><span className="font-mono text-gray-200">{((alert.evidence.intent_confidence ?? 0) * 100).toFixed(0)}%</span></div>
-                <div><span className="text-gray-500 block">Contact Signal</span><span className="font-mono text-gray-200">{((alert.evidence.contact_signal ?? 0) * 100).toFixed(0)}%</span></div>
-                <div><span className="text-gray-500 block">Neg Penalty</span><span className="font-mono text-amber-400">-{((alert.evidence.negative_context_penalty ?? 0) * 100).toFixed(0)}%</span></div>
-                <div><span className="text-gray-500 block">Final Score</span><span className="font-mono text-white font-bold">{((alert.evidence.final_score ?? alert.score) * 100).toFixed(0)}%</span></div>
-                {Array.isArray(alert.evidence.reason_codes) && alert.evidence.reason_codes.length > 0 && (
-                  <div className="col-span-2 sm:col-span-5 flex flex-wrap gap-1 pt-1 border-t border-gray-800/80">
-                    {alert.evidence.reason_codes.map((rc: string, idx: number) => (
-                      <span key={idx} className="text-[11px] font-mono bg-blue-950/50 text-blue-300 border border-blue-800/40 px-1.5 py-0.5 rounded">{rc}</span>
-                    ))}
+      {/* Main Content */}
+      <div className="p-5 space-y-3.5">
+        {/* Category Pills + Source Meta */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {alert.categories.map((cat) =>
+            onSelectCategory ? (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => onSelectCategory(cat)}
+                className="text-[11px] font-medium bg-white hover:bg-navy-50 text-slate-700 hover:text-navy-800 border border-slate-200 hover:border-navy-300 px-2.5 py-0.5 rounded-full transition-colors"
+                title="Filter alerts by this category"
+              >
+                {formatCategory(cat)}
+              </button>
+            ) : (
+              <span
+                key={cat}
+                className="text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200 px-2.5 py-0.5 rounded-full"
+              >
+                {formatCategory(cat)}
+              </span>
+            )
+          )}
+
+          {msg.source && (
+            <span className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full">
+              {formatSource(msg.source)}
+            </span>
+          )}
+
+          {msg.forwarded_from && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+              <Forward size={11} />
+              Forwarded from @{stripChannelPrefix(msg.forwarded_from)}
+            </span>
+          )}
+
+          {msg.has_media && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full">
+              <ImageIcon size={11} />
+              Media attached
+            </span>
+          )}
+
+          {alert.classification_state === "legacy" && (
+            <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+              Legacy score ({alert.scoring_version ?? "v1"})
+            </span>
+          )}
+        </div>
+
+        {/* Message Body */}
+        {rawText ? (
+          <div className="bg-slate-50/70 border border-slate-200/80 rounded-xl p-3.5 text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">
+            <HighlightedText text={visibleText} terms={matchedTerms} />
+            {isLongText && (
+              <button
+                type="button"
+                onClick={() => setShowFullText((v) => !v)}
+                className="ml-2 text-xs font-medium text-navy-700 hover:underline"
+              >
+                {showFullText ? "Show less" : "Show full message"}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-500 italic">
+            {msg.raw_content_redacted
+              ? "Original raw content redacted after classification; cryptographic evidence hash retained."
+              : "No text body recorded in this intercept."}
+          </div>
+        )}
+
+        {/* OCR Evidence if extracted from image */}
+        {ocrText && (
+          <div className="bg-amber-50/60 border border-amber-200/80 rounded-xl p-3">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                <ImageIcon size={12} /> Extracted Poster OCR Text
+              </span>
+              {isLongOcr && (
+                <button
+                  type="button"
+                  onClick={() => setShowFullOcr((v) => !v)}
+                  className="text-[11px] font-medium text-amber-900 hover:underline"
+                >
+                  {showFullOcr ? "Collapse" : "Expand"}
+                </button>
+              )}
+            </div>
+            <p className="text-xs font-mono text-slate-800 whitespace-pre-wrap break-words">
+              <HighlightedText text={visibleOcr} terms={matchedTerms} />
+            </p>
+          </div>
+        )}
+
+        {/* Extracted Identifiers */}
+        {msg.identifiers && msg.identifiers.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {msg.identifiers.map((id, i) => (
+              <CopyChip
+                key={`${id.type}-${id.normalised}-${i}`}
+                value={id.value}
+                badge={formatIdentType(id.type)}
+                cls={IDENT_BADGE[id.type] ?? "bg-slate-100 text-slate-700 border-slate-200"}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Shared-identifier syndicate overlap */}
+        {alert.shared_identifier_channels && alert.shared_identifier_channels.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600 bg-navy-50/50 border border-navy-200/70 rounded-lg px-3 py-2">
+            <Network size={13} className="text-navy-700 shrink-0" />
+            <span className="font-medium text-navy-900">Corroborated across linked channels:</span>
+            {alert.shared_identifier_channels.slice(0, 6).map((ch) => (
+              <button
+                key={ch}
+                type="button"
+                onClick={() => onInspectChannel?.(stripChannelPrefix(ch))}
+                className="font-mono text-[11px] bg-white border border-navy-200 text-navy-800 hover:bg-navy-100 px-2 py-0.5 rounded-md transition-colors"
+              >
+                @{stripChannelPrefix(ch)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Action Toolbar */}
+        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowForensics((v) => !v)}
+              className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+            >
+              {showForensics ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              Evidence & Provenance
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowDisposition((v) => !v)}
+              className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+            >
+              {showDisposition ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              Set Disposition
+            </button>
+
+            {onInspectChannel && (
+              <button
+                type="button"
+                onClick={() => onInspectChannel(cleanUsername)}
+                className="tm-btn-sm bg-navy-50 hover:bg-navy-100 border-navy-200 text-navy-800"
+              >
+                <ExternalLink size={12} />
+                Open Dossier
+              </button>
+            )}
+          </div>
+
+          {!alert.is_reviewed && (
+            <button
+              type="button"
+              onClick={() => onReview(alert.id)}
+              className="tm-btn-sm bg-navy-800 hover:bg-navy-900 border-navy-900 text-white"
+            >
+              <Check size={13} />
+              Mark Reviewed
+            </button>
+          )}
+        </div>
+
+        {/* Forensics & Provenance Drawer */}
+        {showForensics && (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3.5 text-xs">
+            {/* Reason codes & Signal breakdown */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="tm-label mr-1">Signals:</span>
+                {reasonCodes.length > 0 ? (
+                  reasonCodes.map((code) => (
+                    <span
+                      key={code}
+                      className="bg-white border border-slate-200 text-slate-700 px-2 py-0.5 rounded-md font-medium"
+                    >
+                      {formatReasonCode(code)}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-slate-400">Classifier heuristic match</span>
+                )}
+              </div>
+
+              {msg.provenance_status && (
+                <span
+                  className={`font-medium px-2 py-0.5 rounded-md border ${
+                    PROVENANCE_CLS[provenance.tone]
+                  }`}
+                >
+                  {provenance.label}
+                </span>
+              )}
+            </div>
+
+            {provNote && (
+              <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                {provNote}
+              </p>
+            )}
+
+            {/* Matched lexicon terms */}
+            {matchedTerms.length > 0 && (
+              <div>
+                <p className="tm-label mb-1.5">Matched Lexicon Terms</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {matchedTerms.map((t, idx) => (
+                    <span
+                      key={`${t.term}-${idx}`}
+                      className="font-mono bg-white border border-amber-200 text-slate-800 px-2 py-0.5 rounded-md inline-flex items-center gap-1.5"
+                    >
+                      <span className="font-semibold text-amber-900">{t.term}</span>
+                      <span className="text-[10px] text-slate-400 font-sans">
+                        {formatCategory(t.category)} · {t.weight.toFixed(2)}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Scoring Telemetry & Hashes */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-1">
+                <p className="tm-label mb-1">Classifier Metrics</p>
+                <div className="flex justify-between text-slate-600">
+                  <span>Final Score</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {(alert.evidence.final_score ?? alert.score).toFixed(3)}
+                  </span>
+                </div>
+                {alert.evidence.ml_score != null && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>ML Confidence</span>
+                    <span className="font-mono text-slate-900">
+                      {alert.evidence.ml_score.toFixed(3)}
+                    </span>
+                  </div>
+                )}
+                {alert.evidence.category_confidence != null && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>Category / Intent</span>
+                    <span className="font-mono text-slate-900">
+                      {alert.evidence.category_confidence.toFixed(2)} /{" "}
+                      {(alert.evidence.intent_confidence ?? 0).toFixed(2)}
+                    </span>
+                  </div>
+                )}
+                {alert.evidence.negative_context_penalty ? (
+                  <div className="flex justify-between text-amber-700">
+                    <span>Benign Context Guard Penalty</span>
+                    <span className="font-mono">
+                      -{alert.evidence.negative_context_penalty.toFixed(2)}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-1 font-mono text-[11px]">
+                <p className="tm-label font-sans mb-1">Chain of Custody Hashes</p>
+                <div className="flex items-center justify-between gap-2 text-slate-600">
+                  <span className="font-sans text-slate-500">Message ID</span>
+                  <span>#{msg.telegram_msg_id}</span>
+                </div>
+                {msg.evidence_hash && (
+                  <div className="flex items-center justify-between gap-2 text-slate-600">
+                    <span className="font-sans text-slate-500 flex items-center gap-1">
+                      <Hash size={10} /> Evidence
+                    </span>
+                    <span className="truncate max-w-[180px]" title={msg.evidence_hash}>
+                      {msg.evidence_hash}
+                    </span>
+                  </div>
+                )}
+                {msg.original_text_hash && (
+                  <div className="flex items-center justify-between gap-2 text-slate-600">
+                    <span className="font-sans text-slate-500">Text SHA-256</span>
+                    <span className="truncate max-w-[180px]" title={msg.original_text_hash}>
+                      {msg.original_text_hash}
+                    </span>
+                  </div>
+                )}
+                {msg.media_hash && (
+                  <div className="flex items-center justify-between gap-2 text-slate-600">
+                    <span className="font-sans text-slate-500">Media SHA-256</span>
+                    <span className="truncate max-w-[180px]" title={msg.media_hash}>
+                      {msg.media_hash}
+                    </span>
                   </div>
                 )}
               </div>
-            )}
-            {(alert.evidence?.matched_terms?.length ?? 0) > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1">
-                {alert.evidence.matched_terms.map((t, i) => (
-                  <span key={i} className="text-xs bg-gray-900 border border-gray-700 text-orange-300 px-2 py-0.5 rounded font-mono" title={`weight: ${t.weight} | ${t.lexicon}`}>
-                    {t.term}
-                  </span>
-                ))}
+            </div>
+
+            {/* Duplicate Occurrences Across Channels */}
+            {occurrences && occurrences.length > 1 && (
+              <div className="bg-white border border-slate-200 rounded-lg p-3">
+                <p className="tm-label mb-2">
+                  Cross-Channel Occurrences ({occurrences.length})
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto">
+                  {occurrences.map((occ) => (
+                    <button
+                      key={occ.alert_id}
+                      type="button"
+                      onClick={() => onInspectChannel?.(stripChannelPrefix(occ.channel_username))}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-navy-50 border border-slate-200 text-left transition-colors"
+                    >
+                      <span className="font-mono text-navy-800 truncate">
+                        @{stripChannelPrefix(occ.channel_username)}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-500 shrink-0">
+                        {Math.round(occ.score * 100)}%
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
-          </Section>
+          </div>
         )}
 
-        {onDispositionSet && (
-          <Section title="Set disposition">
-            <DispositionControls
-              targetType="alert"
-              targetId={alert.id}
-              currentDisposition={alert.disposition || null}
-              onDispositionSet={(newDisp) => onDispositionSet(alert.id, newDisp)}
-            />
-          </Section>
+        {/* Disposition Controls Drawer */}
+        {showDisposition && (
+          <DispositionControls
+            targetType="alert"
+            targetId={alert.id}
+            currentDisposition={alert.disposition ?? null}
+            onDispositionSet={(newDisposition) => {
+              onDispositionSet?.(alert.id, newDisposition);
+            }}
+          />
         )}
       </div>
-    </div>
+    </article>
   );
 }

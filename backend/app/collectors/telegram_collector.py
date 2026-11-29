@@ -101,29 +101,43 @@ class TelegramCollector:
         await self.client.disconnect()
         logger.info("Telegram client disconnected.")
 
-    async def _collect_channel(self, channel_row) -> None:
+    async def _collect_channel(self, channel_row) -> int:
         entity = await self.client.get_entity(channel_row.username)
         messages: List[TelegramMessage] = []
-        async for msg in self.client.iter_messages(
-            entity,
-            min_id=channel_row.last_message_id,
-            limit=200,
-            reverse=True,
-        ):
-            if isinstance(msg, TelegramMessage):
-                messages.append(msg)
+        last_seen_id = int(getattr(channel_row, "last_message_id", 0) or 0)
+
+        if last_seen_id > 0:
+            # Incremental mode: ONLY fetch new messages posted after the previous scan/poll.
+            async for msg in self.client.iter_messages(
+                entity,
+                min_id=last_seen_id,
+                limit=200,
+                reverse=True,
+            ):
+                if isinstance(msg, TelegramMessage):
+                    messages.append(msg)
+        else:
+            # First-ever poll for an unscanned channel: grab the 200 most recent posts
+            # (instead of starting from message #1 in ancient history), then process oldest->newest.
+            async for msg in self.client.iter_messages(entity, limit=200):
+                if isinstance(msg, TelegramMessage):
+                    messages.append(msg)
+            messages.reverse()
 
         if not messages:
-            return
+            async with get_session() as db:
+                await mark_channel_fetched(db, channel_row.id, last_seen_id)
+            return 0
 
-        logger.info("Channel %s: %d new messages", channel_row.username, len(messages))
-        last_id = channel_row.last_message_id
+        logger.info("Channel %s: %d new message(s) after msg_id=%d", channel_row.username, len(messages), last_seen_id)
+        last_id = last_seen_id
         for tg_msg in messages:
             last_id = max(last_id, tg_msg.id)
             await self._process_message(tg_msg, channel_row)
 
         async with get_session() as db:
             await mark_channel_fetched(db, channel_row.id, last_id)
+        return len(messages)
 
     async def _process_message(self, tg_msg: TelegramMessage, channel_row) -> None:
         text = tg_msg.message or ""

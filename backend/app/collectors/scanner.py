@@ -396,21 +396,26 @@ async def _scan_one_channel(
 
     try:
         ocr_budget = SCAN_OCR_MAX_IMAGES
+        max_seen_msg_id = 0
         media_dir: Optional[Path] = None
-        username_slug = __import__("re").sub(r"[^A-Za-z0-9_-]", "", username)[:40] or "chan"
+        username_slug = re.sub(r"[^A-Za-z0-9_-]", "", username)[:40] or "chan"
 
+        # Collect messages and download bounded photos first so pagination never
+        # stalls waiting on synchronous OCR inference.
+        collected_msgs: List[Dict[str, Any]] = []
         async for msg in client.iter_messages(username, limit=SCAN_MESSAGES_PER_CHANNEL):
+            raw_msg_id = getattr(msg, "id", None)
+            if isinstance(raw_msg_id, int) and raw_msg_id > max_seen_msg_id:
+                max_seen_msg_id = raw_msg_id
             text = (getattr(msg, "message", None) or "").strip()
             photo = getattr(msg, "photo", None)
-            ocr_text: Optional[str] = None
             media_path: Optional[str] = None
             media_hash: Optional[str] = None
             phash: Optional[str] = None
 
-            # Image-only (or captioned) posts: download a bounded number of
-            # photos and OCR them so posters reach the classifier — previously
-            # every photo-only ad silently vanished from scan results.
-            if photo is not None and ocr_budget > 0:
+            # Reserve OCR budget for image-only posters or short captions lacking identifiers.
+            text_has_rich_context = len(text) >= 120 and bool(extract(text))
+            if photo is not None and ocr_budget > 0 and not text_has_rich_context:
                 ocr_budget -= 1
                 try:
                     if media_dir is None:
@@ -423,11 +428,47 @@ async def _scan_one_channel(
                         media_path = str(downloaded)
                         media_hash = compute_media_hash(downloaded)
                         phash = _image_phash(downloaded)
-                        ocr_text = (await _cached_ocr(Path(downloaded), media_hash) or "").strip() or None
                 except FloodWaitError:
                     raise
                 except Exception as exc:
-                    logger.debug("Media OCR failed for @%s msg=%s: %s", username, getattr(msg, "id", "?"), exc)
+                    logger.debug("Media download failed for @%s msg=%s: %s", username, getattr(msg, "id", "?"), exc)
+
+            collected_msgs.append({
+                "msg": msg,
+                "text": text,
+                "media_path": media_path,
+                "media_hash": media_hash,
+                "phash": phash,
+                "ocr_text": None,
+            })
+
+        # Run OCR concurrently (bounded) across downloaded images.
+        ocr_items = [item for item in collected_msgs if item["media_path"] is not None]
+        if ocr_items:
+            sem = asyncio.Semaphore(3)
+
+            async def _run_item_ocr(item: Dict[str, Any]) -> None:
+                async with sem:
+                    try:
+                        res = await _cached_ocr(Path(item["media_path"]), item["media_hash"])
+                        item["ocr_text"] = (res or "").strip() or None
+                    except Exception as exc:
+                        logger.debug(
+                            "Media OCR failed for @%s msg=%s: %s",
+                            username,
+                            getattr(item["msg"], "id", "?"),
+                            exc,
+                        )
+
+            await asyncio.gather(*(_run_item_ocr(item) for item in ocr_items))
+
+        for item in collected_msgs:
+            msg = item["msg"]
+            text = item["text"]
+            ocr_text = item["ocr_text"]
+            media_path = item["media_path"]
+            media_hash = item["media_hash"]
+            phash = item["phash"]
 
             combined_text = " ".join(filter(None, [text, ocr_text]))
             if not combined_text.strip():
@@ -616,6 +657,7 @@ async def _scan_one_channel(
             is_serious=is_channel_serious,
             seed_term=seed,
             already_monitored=already_monitored,
+            last_scanned_msg_id=max_seen_msg_id,
         )
         db.add(scan_result)
         await db.flush()
@@ -630,12 +672,23 @@ async def _scan_one_channel(
             and channel_severity not in ("PETTY",)
         )
         if mode == "auto" and _serious_enough and not already_monitored:
-            await upsert_channel(db, username=username, telegram_id=tg_id, title=title)
+            from app.db.crud import seed_channel_from_scan
+
+            ch = await upsert_channel(db, username=username, telegram_id=tg_id, title=title)
+            await seed_channel_from_scan(db, ch, scan_result)
             channel_added_to_watchlist = True
             logger.info(
                 "AUTO-ADDED @%s (risk=%s, high_msgs=%d, severity=%s)",
                 username, channel_risk, high_count, channel_severity,
             )
+        elif already_monitored and existing_ch is not None:
+            from app.db.crud import seed_channel_from_scan
+
+            mon_ch = (
+                await db.execute(select(DBChannel).where(DBChannel.id == existing_ch.id))
+            ).scalar_one_or_none()
+            if mon_ch is not None:
+                await seed_channel_from_scan(db, mon_ch, scan_result)
         elif channel_risk in ("HIGH", "MEDIUM") and not already_monitored:
             logger.info(
                 "REVIEW-PENDING @%s (risk=%s, high_msgs=%d, severity=%s, mode=%s)",

@@ -1,57 +1,49 @@
 import { useState, useEffect, useCallback } from "react";
-import { formatDistanceToNow } from "date-fns";
-import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { fetchEvidence } from "../api/evidence";
 import type { ScanEvidence } from "../api/evidence";
-import { provenanceBadgeClass, provenanceNote } from "../utils/provenance";
-import DispositionControls from "./DispositionControls";
-
-// ── Props ─────────────────────────────────────────────────────────────────────
+import { provenanceNote } from "../utils/provenance";
+import { formatCategory, formatProvenance, formatRelativeTime } from "../utils/formatters";
+import DispositionControls, {
+  DISPOSITION_BADGE,
+  formatDispositionLabel,
+} from "./DispositionControls";
 
 interface ScanEvidencePanelProps {
   scanJobId?: number;
   channelUsername?: string;
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
 function scoreColor(score: number): string {
-  if (score >= 0.8) return "text-red-400";
-  if (score >= 0.5) return "text-yellow-400";
-  return "text-green-400";
+  if (score >= 0.8) return "text-red-700";
+  if (score >= 0.5) return "text-amber-700";
+  return "text-emerald-700";
 }
 
 function scoreBg(score: number): string {
-  if (score >= 0.8) return "bg-red-500/20 text-red-400 border border-red-500/30";
-  if (score >= 0.5) return "bg-yellow-500/20 text-yellow-400 border border-yellow-500/30";
-  return "bg-green-500/20 text-green-400 border border-green-500/30";
+  if (score >= 0.8) return "bg-red-50 text-red-700 border border-red-200";
+  if (score >= 0.5) return "bg-amber-50 text-amber-700 border border-amber-200";
+  return "bg-emerald-50 text-emerald-700 border border-emerald-200";
 }
 
 const RISK_BADGE: Record<string, string> = {
-  HIGH: "bg-red-500/20 text-red-400 border border-red-500/30",
-  MEDIUM: "bg-yellow-500/20 text-yellow-400 border border-yellow-500/30",
-  LOW: "bg-green-500/20 text-green-400 border border-green-500/30",
+  HIGH: "bg-red-50 text-red-700 border border-red-200",
+  MEDIUM: "bg-amber-50 text-amber-700 border border-amber-200",
+  LOW: "bg-emerald-50 text-emerald-700 border border-emerald-200",
 };
 
 const TIER_BADGE: Record<string, string> = {
-  CRITICAL: "bg-red-700/30 text-red-300 border border-red-600/40",
-  HIGH: "bg-orange-500/20 text-orange-400 border border-orange-500/30",
-  MEDIUM: "bg-yellow-500/20 text-yellow-400 border border-yellow-500/30",
-  LOW: "bg-blue-500/20 text-blue-400 border border-blue-500/30",
+  CRITICAL: "bg-red-100 text-red-800 border border-red-300",
+  HIGH: "bg-orange-50 text-orange-700 border border-orange-200",
+  MEDIUM: "bg-amber-50 text-amber-700 border border-amber-200",
+  LOW: "bg-navy-50 text-navy-700 border border-navy-200",
 };
 
-const DISPOSITION_BADGE: Record<string, string> = {
-  confirmed_threat: "bg-red-500/20 text-red-400 border border-red-500/30",
-  false_positive: "bg-green-500/20 text-green-400 border border-green-500/30",
-  needs_review: "bg-yellow-500/20 text-yellow-400 border border-yellow-500/30",
-  escalated: "bg-purple-500/20 text-purple-400 border border-purple-500/30",
+const PROVENANCE_TONE_CLS: Record<"emerald" | "amber" | "slate", string> = {
+  emerald: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  amber: "bg-amber-50 text-amber-700 border-amber-200",
+  slate: "bg-slate-100 text-slate-600 border-slate-200",
 };
-
-function dispositionLabel(value: string): string {
-  return value.replace(/_/g, " ");
-}
-
-// ── Evidence Row ──────────────────────────────────────────────────────────────
 
 interface EvidenceRowProps {
   item: ScanEvidence;
@@ -62,102 +54,92 @@ function EvidenceRow({ item, onDispositionSet }: EvidenceRowProps) {
   const [expanded, setExpanded] = useState(false);
 
   const displayText = item.normalised_text ?? item.raw_text ?? "";
-  const timestamp = item.message_timestamp
-    ? formatDistanceToNow(new Date(item.message_timestamp), { addSuffix: true })
-    : "—";
+  const timestamp = formatRelativeTime(item.message_timestamp);
+  const prov = formatProvenance(item.provenance_status);
+  const provNote = provenanceNote(item.provenance_status, item.provenance_note);
 
   return (
-    <div className="border border-gray-800 rounded-xl overflow-hidden">
-      {/* Summary row */}
+    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
       <button
-        className="w-full flex items-center gap-3 px-4 py-3 bg-gray-900 hover:bg-gray-800/70 transition-colors text-left"
+        className="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-50 transition-colors text-left"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
       >
-        <span className="shrink-0 text-gray-500">
-          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <span className="shrink-0 text-slate-400">
+          {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
         </span>
 
-        {/* Channel */}
-        <span className="font-mono text-xs text-blue-400 w-32 shrink-0 truncate">
+        <span className="font-mono text-xs font-medium text-navy-700 w-32 shrink-0 truncate">
           @{item.channel_username}
         </span>
 
-        {/* Message ID */}
-        <span className="font-mono text-xs text-gray-500 w-20 shrink-0">
+        <span className="font-mono text-xs text-slate-400 w-20 shrink-0 tabular-nums">
           #{item.telegram_message_id}
         </span>
 
-        {/* Score */}
         <span
-          className={`text-xs font-mono font-bold w-14 shrink-0 ${scoreColor(item.classifier_score)}`}
+          className={`text-xs font-mono font-bold w-12 shrink-0 tabular-nums ${scoreColor(
+            item.classifier_score
+          )}`}
         >
           {item.classifier_score.toFixed(2)}
         </span>
 
-        {/* Risk level */}
         <span
-          className={`text-xs font-semibold px-2 py-0.5 rounded-full w-20 shrink-0 text-center ${
-            RISK_BADGE[item.risk_level] ?? "bg-gray-700 text-gray-300 border border-gray-600"
+          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full w-20 shrink-0 text-center ${
+            RISK_BADGE[item.risk_level] ?? "bg-slate-100 text-slate-700 border border-slate-200"
           }`}
         >
           {item.risk_level}
         </span>
 
-        {/* Severity tier */}
         <span
-          className={`text-xs font-semibold px-2 py-0.5 rounded-full w-20 shrink-0 text-center ${
-            TIER_BADGE[item.severity_tier] ?? "bg-gray-700 text-gray-300 border border-gray-600"
+          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full w-20 shrink-0 text-center ${
+            TIER_BADGE[item.severity_tier] ?? "bg-slate-100 text-slate-700 border border-slate-200"
           }`}
         >
           {item.severity_tier}
         </span>
 
-        {/* Seed term */}
-        <span className="text-xs text-gray-400 flex-1 truncate font-mono">
+        <span className="text-xs text-slate-600 flex-1 truncate font-mono">
           {item.seed_term ?? "—"}
         </span>
 
-        {/* Disposition */}
         {item.disposition ? (
           <span
-            className={`text-xs font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+            className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0 ${
               DISPOSITION_BADGE[item.disposition] ??
-              "bg-gray-700 text-gray-300 border border-gray-600"
+              "bg-slate-100 text-slate-700 border border-slate-200"
             }`}
           >
-            {dispositionLabel(item.disposition)}
+            {formatDispositionLabel(item.disposition)}
           </span>
         ) : (
-          <span className="text-xs text-gray-600 shrink-0 w-20 text-center">—</span>
+          <span className="text-xs text-slate-400 shrink-0 w-24 text-center">Pending</span>
         )}
 
-        {/* Timestamp */}
-        <span className="text-xs text-gray-600 shrink-0 w-28 text-right">{timestamp}</span>
+        <span className="text-xs text-slate-500 shrink-0 w-28 text-right">{timestamp}</span>
       </button>
 
-      {/* Expanded detail */}
       {expanded && (
-        <div className="bg-gray-950 border-t border-gray-800 p-4 space-y-4">
-          {/* Message text */}
+        <div className="bg-slate-50/60 border-t border-slate-200 p-4 space-y-4">
           {displayText ? (
             <div>
-              <p className="text-xs text-gray-500 uppercase tracking-widest mb-1">
-                {item.normalised_text ? "Normalised text" : "Raw text"}
+              <p className="tm-label mb-1.5">
+                {item.normalised_text ? "Normalised Content" : "Raw Content"}
               </p>
-              <pre className="text-xs font-mono text-gray-200 bg-black/40 border border-gray-800 rounded-lg p-3 whitespace-pre-wrap break-words leading-relaxed">
+              <pre className="text-xs font-mono text-slate-800 bg-white border border-slate-200 rounded-lg p-3 whitespace-pre-wrap break-words leading-relaxed">
                 {displayText}
               </pre>
             </div>
           ) : (
-            <p className="text-xs text-gray-600 italic">No text available.</p>
+            <p className="text-xs text-slate-500 italic">No message text available.</p>
           )}
 
-          {/* Score detail */}
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs text-gray-500 uppercase tracking-widest">Score</span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="tm-label">Classifier Score</span>
             <span
-              className={`text-sm font-bold font-mono px-2 py-0.5 rounded-full ${scoreBg(
+              className={`text-xs font-bold font-mono px-2.5 py-0.5 rounded-full ${scoreBg(
                 item.classifier_score
               )}`}
             >
@@ -165,58 +147,63 @@ function EvidenceRow({ item, onDispositionSet }: EvidenceRowProps) {
             </span>
             {item.provenance_status && (
               <span
-                className={`text-[11px] font-mono px-2 py-0.5 rounded border ${provenanceBadgeClass(
-                  item.provenance_status
-                )}`}
+                className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${
+                  PROVENANCE_TONE_CLS[prov.tone]
+                }`}
               >
-                {item.provenance_status}
+                {prov.label}
               </span>
             )}
           </div>
 
-          {provenanceNote(item.provenance_status, item.provenance_note) && (
-            <p className="text-xs text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded px-2 py-1">
-              {provenanceNote(item.provenance_status, item.provenance_note)}
+          {provNote && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              {provNote}
             </p>
           )}
 
-          {/* Categories */}
           {item.categories && (
             <div>
-              <p className="text-xs text-gray-500 uppercase tracking-widest mb-1">Categories</p>
-              <div className="flex flex-wrap gap-1">
-                {item.categories.split(",").map((cat) => (
-                  <span
-                    key={cat}
-                    className="text-xs bg-gray-800 text-gray-300 border border-gray-700 px-2 py-0.5 rounded-full"
-                  >
-                    {cat.trim().replace(/_/g, " ")}
-                  </span>
-                ))}
+              <p className="tm-label mb-1.5">Categories</p>
+              <div className="flex flex-wrap gap-1.5">
+                {item.categories
+                  .split(",")
+                  .map((c) => c.trim())
+                  .filter(Boolean)
+                  .map((cat) => (
+                    <span
+                      key={cat}
+                      className="text-xs bg-white text-slate-700 border border-slate-200 px-2.5 py-0.5 rounded-full font-medium"
+                    >
+                      {formatCategory(cat)}
+                    </span>
+                  ))}
               </div>
             </div>
           )}
 
-          {/* Matched terms */}
           {item.matched_terms && (
             <div>
-              <p className="text-xs text-gray-500 uppercase tracking-widest mb-1">Matched terms</p>
-              <div className="flex flex-wrap gap-1">
-                {item.matched_terms.split(",").map((term) => (
-                  <span
-                    key={term}
-                    className="text-xs bg-gray-900 border border-gray-700 text-orange-300 px-2 py-0.5 rounded font-mono"
-                  >
-                    {term.trim()}
-                  </span>
-                ))}
+              <p className="tm-label mb-1.5">Matched Terms</p>
+              <div className="flex flex-wrap gap-1.5">
+                {item.matched_terms
+                  .split(",")
+                  .map((t) => t.trim())
+                  .filter(Boolean)
+                  .map((term) => (
+                    <span
+                      key={term}
+                      className="text-xs bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5 rounded font-mono"
+                    >
+                      {term}
+                    </span>
+                  ))}
               </div>
             </div>
           )}
 
-          {/* Disposition controls */}
           <div>
-            <p className="text-xs text-gray-500 uppercase tracking-widest mb-2">Disposition</p>
+            <p className="tm-label mb-2">Analyst Disposition</p>
             <DispositionControls
               targetType="evidence"
               targetId={item.id}
@@ -229,8 +216,6 @@ function EvidenceRow({ item, onDispositionSet }: EvidenceRowProps) {
     </div>
   );
 }
-
-// ── Main component ────────────────────────────────────────────────────────────
 
 export default function ScanEvidencePanel({
   scanJobId,
@@ -262,40 +247,37 @@ export default function ScanEvidencePanel({
     load();
   }, [load]);
 
-  const handleDispositionSet = useCallback((id: number, newDisposition: string) => {
-    setEvidence((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, disposition: newDisposition } : item
-      )
-    );
-    // Refresh the full list to pick up server-side changes
-    load();
-  }, [load]);
-
-  // ── Table header labels ───────────────────────────────────────────────────
+  const handleDispositionSet = useCallback(
+    (id: number, newDisposition: string) => {
+      setEvidence((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, disposition: newDisposition } : item
+        )
+      );
+      load();
+    },
+    [load]
+  );
 
   const HEADERS = [
-    { label: "", width: "w-5" },
+    { label: "", width: "w-4" },
     { label: "Channel", width: "w-32" },
     { label: "Msg ID", width: "w-20" },
-    { label: "Score", width: "w-14" },
+    { label: "Score", width: "w-12" },
     { label: "Risk", width: "w-20" },
     { label: "Tier", width: "w-20" },
-    { label: "Seed term", width: "flex-1" },
-    { label: "Disposition", width: "w-20" },
-    { label: "Time", width: "w-28" },
+    { label: "Seed Term", width: "flex-1" },
+    { label: "Disposition", width: "w-24 text-center" },
+    { label: "Time", width: "w-28 text-right" },
   ];
-
-  // ── Render ────────────────────────────────────────────────────────────────
 
   return (
     <div className="space-y-3">
-      {/* Panel header */}
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-widest">
-          Scan Evidence
+        <h3 className="text-sm font-semibold text-slate-700 flex items-center gap-2">
+          <span>Captured Scan Evidence</span>
           {channelUsername && (
-            <span className="text-blue-400 font-mono normal-case ml-2">
+            <span className="text-navy-700 font-mono text-xs bg-navy-50 border border-navy-200 px-2 py-0.5 rounded-full">
               @{channelUsername}
             </span>
           )}
@@ -303,50 +285,43 @@ export default function ScanEvidencePanel({
         <button
           onClick={load}
           disabled={loading}
-          className="text-xs text-gray-500 hover:text-gray-300 transition-colors disabled:opacity-40"
-          title="Refresh"
+          className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+          title="Refresh evidence"
         >
+          <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
           Refresh
         </button>
       </div>
 
-      {/* Loading state */}
       {loading && (
-        <div className="flex items-center gap-2 text-gray-500 text-sm py-6 justify-center">
-          <Loader2 size={16} className="animate-spin" />
-          <span>Loading evidence…</span>
+        <div className="flex items-center gap-2 text-slate-500 text-sm py-8 justify-center bg-white border border-slate-200 rounded-xl">
+          <Loader2 size={16} className="animate-spin text-navy-700" />
+          <span>Loading evidence...</span>
         </div>
       )}
 
-      {/* Error state */}
       {!loading && error && (
-        <div className="text-xs text-red-400 bg-red-900/20 border border-red-700/40 rounded-lg px-4 py-3">
+        <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
           {error}
         </div>
       )}
 
-      {/* Empty state */}
       {!loading && !error && evidence.length === 0 && (
-        <div className="text-sm text-gray-600 text-center py-8">
-          No evidence found.
+        <div className="text-sm text-slate-500 text-center py-8 bg-white border border-slate-200 rounded-xl">
+          No flagged scan evidence captured for this query yet.
         </div>
       )}
 
-      {/* Column headers */}
       {!loading && evidence.length > 0 && (
         <>
-          <div className="flex items-center gap-3 px-4 pb-1 border-b border-gray-800">
-            {HEADERS.map((h) => (
-              <span
-                key={h.label}
-                className={`text-xs text-gray-600 uppercase tracking-widest ${h.width}`}
-              >
+          <div className="hidden md:flex items-center gap-3 px-4 pb-1 border-b border-slate-200">
+            {HEADERS.map((h, i) => (
+              <span key={i} className={`tm-label ${h.width}`}>
                 {h.label}
               </span>
             ))}
           </div>
 
-          {/* Evidence rows */}
           <div className="space-y-2">
             {evidence.map((item) => (
               <EvidenceRow
@@ -357,8 +332,8 @@ export default function ScanEvidencePanel({
             ))}
           </div>
 
-          <p className="text-xs text-gray-700 text-right">
-            {evidence.length} item{evidence.length !== 1 ? "s" : ""}
+          <p className="text-xs text-slate-500 text-right tabular-nums">
+            Showing {evidence.length} item{evidence.length !== 1 ? "s" : ""}
           </p>
         </>
       )}
