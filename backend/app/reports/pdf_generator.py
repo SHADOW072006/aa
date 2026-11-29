@@ -80,11 +80,13 @@ _INVISIBLES = {"\u200b", "\u200c", "\u200d", "\ufe0f", "\ufe0e"}
 
 def _fs(text: Any) -> str:
     """Sanitise dynamic text for the report font: drop emoji/astral glyphs and
-    zero-width joiners that ReportLab cannot shape. Never raises."""
+    zero-width joiners that ReportLab cannot shape, and escape XML markup so
+    OCR noise like ``z<rz &}`` or a post containing ``<b`` can never open a
+    tag inside a Paragraph. Never raises."""
     if text is None:
         return ""
     cleaned = "".join(ch for ch in str(text) if ord(ch) not in _ASTRAL and ch not in _INVISIBLES)
-    return cleaned
+    return cleaned.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _evidence_image_flowable(image_path: Any, max_w: float = 300.0, max_h: float = 220.0) -> Optional[Any]:
@@ -371,9 +373,9 @@ def generate_scan_job_pdf(job: Dict[str, Any], results: List[Dict[str, Any]]) ->
         risk = r.get("risk_level", "LOW")
         risk_style = styles["BadgeHigh"] if risk == "HIGH" else (styles["BadgeMedium"] if risk == "MEDIUM" else styles["BadgeLow"])
 
-        ch_name = f"@{r.get('channel_username', '')}"
+        ch_name = f"@{_fs(r.get('channel_username', ''))}"
         if r.get("channel_title"):
-            ch_name += f"<br/><font size=6.5 color='#64748b'>{r.get('channel_title')[:30]}</font>"
+            ch_name += f"<br/><font size=6.5 color='#64748b'>{_fs(r.get('channel_title')[:30])}</font>"
 
         cats = r.get("top_categories", [])
         cats_str = ", ".join([c.replace("_", " ") for c in cats[:3]]) if cats else "—"
@@ -411,7 +413,7 @@ def generate_scan_job_pdf(job: Dict[str, Any], results: List[Dict[str, Any]]) ->
 
         for ch in high_risk_channels:
             box_content = []
-            box_content.append(Paragraph(f"<b>TARGET: @{ch.get('channel_username')}</b> — {ch.get('channel_title') or 'Untitled Channel'}", styles["DocSubtitle"]))
+            box_content.append(Paragraph(f"<b>TARGET: @{_fs(ch.get('channel_username'))}</b> — {_fs(ch.get('channel_title') or 'Untitled Channel')}", styles["DocSubtitle"]))
 
             # Identifiers extracted
             idents = ch.get("top_identifiers", [])
@@ -419,7 +421,7 @@ def generate_scan_job_pdf(job: Dict[str, Any], results: List[Dict[str, Any]]) ->
             for item in idents[:8]:
                 t = item.get("type", "").upper()
                 v = item.get("value", "")
-                ident_summary.append(f"<b>[{t}]</b> {v}")
+                ident_summary.append(f"<b>[{_fs(t)}]</b> {_fs(v)}")
             ident_text = " | ".join(ident_summary) if ident_summary else "No financial/contact identifiers parsed yet."
             box_content.append(Paragraph(f"<b>Extracted Identifiers:</b> {ident_text}", styles["Body"]))
             box_content.append(Spacer(1, 4))
@@ -685,7 +687,7 @@ def generate_identifier_search_pdf(search_data: Dict[str, Any]) -> bytes:
                 card.append(Paragraph(f"Linked Identifiers: {_html.escape(linked_str)}", styles["MetaLabel"]))
             card.extend([
                 Spacer(1, 2),
-                Paragraph(f"\"{txt}\"", styles["MsgTranscript"]),
+                Paragraph(f"\"{_fs(txt)}\"", styles["MsgTranscript"]),
             ])
             t_card = Table([[card]], colWidths=[515])
             t_card.setStyle(
@@ -837,9 +839,9 @@ def generate_chain_investigation_pdf(chain: Dict[str, Any]) -> bytes:
             txt = t.get("excerpt", "").replace("\n", " ")
 
             ev_content = [
-                Paragraph(f"<b>{t.get('event', 'Forward')}</b> — Source: <b>@{src}</b> ➔ Target: <b>@{root_user}</b> | Date: {dt[:19]} | Threat: {sc*100:.0f}%", styles["MetaLabel"]),
+                Paragraph(f"<b>{_fs(t.get('event', 'Forward'))}</b> — Source: <b>@{_fs(src)}</b> ➔ Target: <b>@{_fs(root_user)}</b> | Date: {_fs(dt[:19])} | Threat: {sc*100:.0f}%", styles["MetaLabel"]),
                 Spacer(1, 2),
-                Paragraph(f"\"{txt}\"", styles["MsgTranscript"]),
+                Paragraph(f"\"{_fs(txt)}\"", styles["MsgTranscript"]),
             ]
 
             ev_table = Table([[ev_content]], colWidths=[515])

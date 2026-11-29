@@ -115,6 +115,52 @@ def test_dossier_pdf_still_renders_when_media_file_is_gone(tmp_path):
     assert pdf_bytes.startswith(b"%PDF") and len(pdf_bytes) > 1000
 
 
+# Real OCR noise recovered from a scanned poster: "<rz" opened a tag in
+# ReportLab's markup parser and made that channel's dossier export return 500.
+_NOISY_OCR = "02688928 24 Sep 2026,08.49 PM cT31yd5} z<rz <dlz *4 &} - Send SMS drgfti"
+
+
+def test_fs_escapes_markup_characters():
+    from app.reports.pdf_generator import _fs
+
+    assert _fs("a<b & c>") == "a&lt;b &amp; c&gt;"
+    assert _fs(None) == ""
+
+
+def test_pdfs_survive_markup_characters_in_post_and_ocr_text():
+    from app.reports.pdf_generator import generate_scan_job_pdf
+
+    dossier = generate_channel_dossier_pdf(
+        {
+            "username": "markup_chan", "title": "Markup <Channel> & Co",
+            "risk_level": "HIGH", "avg_score": 0.9, "messages_scanned": 2,
+            "flagged_count": 1, "high_count": 1, "medium_count": 0,
+            "top_categories": ["fake_docs"], "top_identifiers": [], "connected_nodes": {},
+            "sample_messages": [{
+                "id": 1, "score": 0.9, "risk_level": "HIGH", "date": "2026-11-29T10:00:00",
+                "matched_terms": ["<term>"], "text": "buy <b>docs</b> fast & cheap",
+                "ocr_text": _NOISY_OCR,
+            }],
+        }
+    )
+    assert dossier.startswith(b"%PDF")
+
+    job = generate_scan_job_pdf(
+        {"id": 1, "status": "done", "seed_terms": ["s"], "total_flagged": 1},
+        [{
+            "channel_username": "markup_chan", "channel_title": "Markup <Channel> & Co",
+            "risk_level": "HIGH", "avg_score": 0.9, "messages_scanned": 2, "flagged_count": 1,
+            "top_categories": ["fake_docs"],
+            "top_identifiers": [{"type": "site", "value": "x<y & z.com"}],
+            "sample_messages": [{
+                "id": 1, "text": "buy <b>docs</b> fast & cheap", "score": 0.9,
+                "matched_terms": ["<term>"], "ocr_text": _NOISY_OCR,
+            }],
+        }],
+    )
+    assert job.startswith(b"%PDF")
+
+
 def test_scan_job_pdf_embeds_image_for_ocr_intercept(tmp_path):
     from app.reports.pdf_generator import generate_scan_job_pdf
 
