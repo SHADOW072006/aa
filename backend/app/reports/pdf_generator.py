@@ -19,6 +19,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
     HRFlowable,
+    Image as RLImage,
     KeepTogether,
     Paragraph,
     SimpleDocTemplate,
@@ -84,6 +85,25 @@ def _fs(text: Any) -> str:
         return ""
     cleaned = "".join(ch for ch in str(text) if ord(ch) not in _ASTRAL and ch not in _INVISIBLES)
     return cleaned
+
+
+def _evidence_image_flowable(image_path: Any, max_w: float = 300.0, max_h: float = 220.0) -> Optional[Any]:
+    """
+    Bounded Image flowable for an original evidence photo. Returns None when
+    the path is missing, the file is gone, or it cannot be decoded — a broken
+    image must never fail the whole report.
+    """
+    if not image_path:
+        return None
+    try:
+        img = RLImage(str(image_path))
+        scale = min(max_w / img.drawWidth, max_h / img.drawHeight, 1.0)
+        img.drawWidth *= scale
+        img.drawHeight *= scale
+        img.hAlign = "LEFT"
+        return img
+    except Exception:  # noqa: BLE001
+        return None
 
 
 class NumberedCanvas(canvas.Canvas):
@@ -1150,6 +1170,11 @@ def generate_channel_dossier_pdf(channel: Dict[str, Any], network: Optional[Dict
                 ev_content.append(Spacer(1, 3))
                 ev_content.append(Paragraph("<b>Text recovered from image (OCR):</b>", styles["MetaLabel"]))
                 ev_content.append(Paragraph(f"\"{_fs(m_ocr)}\"", styles["MsgTranscript"]))
+            ev_img = _evidence_image_flowable(m.get("media_path"))
+            if ev_img is not None:
+                ev_content.append(Spacer(1, 4))
+                ev_content.append(ev_img)
+                ev_content.append(Paragraph("<b>Original media (evidence copy, hash-verified)</b>", styles["MetaLabel"]))
             if m_media or m_phash:
                 media_line = "Media SHA-256"
                 if m_media:
@@ -1349,6 +1374,11 @@ def generate_import_batch_pdf(batch: Dict[str, Any], stats: Dict[str, Any]) -> b
                 ev_content.append(Paragraph("<b>(recovered from image via OCR)</b>", styles["MetaLabel"]))
             else:
                 ev_content.append(Paragraph(f"\"{_fs(m.get('text'))}\"", styles["MsgTranscript"]))
+            ev_img = _evidence_image_flowable(m.get("media_path"))
+            if ev_img is not None:
+                ev_content.append(Spacer(1, 4))
+                ev_content.append(ev_img)
+                ev_content.append(Paragraph("<b>Original media (evidence copy)</b>", styles["MetaLabel"]))
             t_ev = Table([[ev_content]], colWidths=[515])
             t_ev.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ffffff")),

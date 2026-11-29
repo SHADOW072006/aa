@@ -158,6 +158,7 @@ async def export_import_batch_pdf(
             "date": a.message.created_at.isoformat() if a.message and a.message.created_at else None,
             "text": (a.message.text if a.message else "") or "",
             "ocr": (a.message.ocr_text if a.message else "") or "",
+            "media_path": (a.message.media_path if a.message else "") or "",
         }
         for a, uname in alert_rows[:12]
     ]

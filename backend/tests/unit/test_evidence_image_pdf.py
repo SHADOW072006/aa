@@ -1,0 +1,115 @@
+"""
+Evidence-image retention and PDF embedding:
+- The scanner keeps the image of FLAGGED posts only (hash-named, deduped);
+  unflagged images are never written to disk (RAM-first policy).
+- Investigation PDFs embed the original poster image when the evidence
+  copy exists, and still render when it does not.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+
+import pytest
+
+from app.collectors.scanner import _image_extension, _retain_evidence_image
+from app.reports.pdf_generator import generate_channel_dossier_pdf
+
+
+def _jpeg_bytes() -> bytes:
+    from PIL import Image as PILImage
+
+    buf = io.BytesIO()
+    PILImage.new("RGB", (480, 320), (200, 40, 40)).save(buf, "JPEG", quality=85)
+    return buf.getvalue()
+
+
+def _png_bytes() -> bytes:
+    from PIL import Image as PILImage
+
+    buf = io.BytesIO()
+    PILImage.new("RGB", (64, 64), (10, 10, 200)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_image_extension_sniffs_real_containers():
+    assert _image_extension(_jpeg_bytes()) == ".jpg"
+    assert _image_extension(_png_bytes()) == ".png"
+    assert _image_extension(b"not-an-image-at-all") == ".bin"
+
+
+def test_retention_writes_hash_named_deduped_file(tmp_path, monkeypatch):
+    from app.collectors import scanner
+
+    monkeypatch.setattr(scanner.settings, "IMPORT_MEDIA_ROOT", str(tmp_path))
+    data = _jpeg_bytes()
+    h = hashlib.sha256(data).hexdigest()
+
+    p1 = _retain_evidence_image("Doc-Editing Service!", h, data)
+    assert p1 is not None
+    from pathlib import Path
+
+    p = Path(p1)
+    assert p.exists() and p.read_bytes() == data
+    # hash-named so identical posters dedupe; channel slug is filesystem-safe
+    assert p.name.startswith(h[:32]) and p.suffix == ".jpg"
+    assert " " not in p.parent.name and "!" not in p.parent.name
+
+    p2 = _retain_evidence_image("Doc-Editing Service!", h, data)
+    assert p2 == p1  # same hash -> same file, no duplicate
+
+
+def test_retention_refuses_empty_input():
+    assert _retain_evidence_image("chan", "a" * 64, b"") is None
+    assert _retain_evidence_image("chan", None, _jpeg_bytes()) is None
+
+
+def _dossier_pdf_with_media(media_path: str | None) -> bytes:
+    return generate_channel_dossier_pdf(
+        {
+            "username": "pdf_media_chan",
+            "title": "PDF Media Channel",
+            "risk_level": "HIGH",
+            "avg_score": 0.9,
+            "messages_scanned": 3,
+            "flagged_count": 1,
+            "high_count": 1,
+            "medium_count": 0,
+            "top_categories": ["fake_docs"],
+            "top_identifiers": [],
+            "connected_nodes": {},
+            "sample_messages": [
+                {
+                    "id": 1,
+                    "score": 0.9,
+                    "risk_level": "HIGH",
+                    "date": "2026-11-29T10:00:00",
+                    "matched_terms": ["fake documents"],
+                    "text": "poster intercept caption",
+                    "ocr_text": "TEXT RECOVERED FROM THE POSTER",
+                    "media_path": media_path,
+                    "media_hash": "b" * 64,
+                }
+            ],
+        }
+    )
+
+
+def test_dossier_pdf_embeds_evidence_image(tmp_path):
+    img_path = tmp_path / "poster.jpg"
+    img_path.write_bytes(_jpeg_bytes())
+
+    with_img = _dossier_pdf_with_media(str(img_path))
+    without_img = _dossier_pdf_with_media(None)
+
+    assert with_img.startswith(b"%PDF") and without_img.startswith(b"%PDF")
+    # the embedded JPEG travels inside the PDF as a DCT stream
+    assert b"DCTDecode" in with_img
+    assert b"DCTDecode" not in without_img
+    assert len(with_img) > len(without_img)
+
+
+def test_dossier_pdf_still_renders_when_media_file_is_gone(tmp_path):
+    missing = str(tmp_path / "deleted.jpg")  # never created
+    pdf_bytes = _dossier_pdf_with_media(missing)
+    assert pdf_bytes.startswith(b"%PDF") and len(pdf_bytes) > 1000

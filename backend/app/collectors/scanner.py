@@ -29,6 +29,41 @@ from app.services.scoring_service import compute_composite_score, save_channel_s
 
 logger = logging.getLogger(__name__)
 
+_EVIDENCE_IMAGE_DIRNAME = "evidence_images"
+
+
+def _image_extension(data: bytes) -> str:
+    """Sniff the image container so evidence files keep a truthful extension."""
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    return ".bin"
+
+
+def _retain_evidence_image(username: str, media_hash: Optional[str], image_bytes: bytes) -> Optional[str]:
+    """
+    Persist the image of a FLAGGED post to the evidence store so police PDFs
+    can embed the original poster. Processing stays RAM-first: unflagged
+    images are never written. Files are hash-named, so identical posters
+    dedupe on disk. Retention must never break a scan.
+    """
+    if not image_bytes or not media_hash:
+        return None
+    try:
+        slug = re.sub(r"[^A-Za-z0-9_-]", "", username)[:40] or "chan"
+        media_dir = Path(settings.IMPORT_MEDIA_ROOT).resolve() / _EVIDENCE_IMAGE_DIRNAME / slug
+        media_dir.mkdir(parents=True, exist_ok=True)
+        path = media_dir / f"{media_hash[:32]}{_image_extension(image_bytes)}"
+        if not path.exists():
+            path.write_bytes(image_bytes)
+        return str(path)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Evidence image retention failed for @%s: %s", username, exc)
+        return None
+
 from app.services.seed_defaults import DEFAULT_SEED_CATALOGUE, DISCOVERY_SEED_CATALOGUE, DISCOVERY_SEED_CATALOGUE
 
 SCAN_MESSAGES_PER_CHANNEL = 1000
@@ -405,6 +440,8 @@ async def _scan_one_channel(
             text = (getattr(msg, "message", None) or "").strip()
             photo = getattr(msg, "photo", None)
             ocr_text: Optional[str] = None
+            image_bytes: Optional[bytes] = None
+            ev_media_path: Optional[str] = None
             media_hash: Optional[str] = None
             phash: Optional[str] = None
 
@@ -484,6 +521,15 @@ async def _scan_one_channel(
                 matched_terms = [t["term"] for t in r.evidence.get("matched_terms", [])] if r.evidence else []
                 sender_user = getattr(msg.sender, "username", None) if hasattr(msg, "sender") and msg.sender else None
                 display_text = text or (f"[OCR] {ocr_text}" if ocr_text else "")
+
+                # Selective evidence retention: only the image of a FLAGGED
+                # post is written to the evidence store (hash-named, deduped)
+                # so investigation PDFs can embed the original poster. Every
+                # other image stays RAM-only — nothing is written for it.
+                ev_media_path = None
+                if r.is_flagged and image_bytes and media_hash:
+                    ev_media_path = _retain_evidence_image(username, media_hash, image_bytes)
+
                 sample_msgs.append({
                     "id": getattr(msg, "id", None),
                     "date": msg_date.isoformat() if msg_date else None,
@@ -499,6 +545,7 @@ async def _scan_one_channel(
                     "fwd_source": fwd_source,
                     "sender_username": sender_user,
                     "media_hash": media_hash,
+                    "media_path": ev_media_path,
                 })
 
             # Collect evidence for messages above threshold (Requirements: 3.1)
@@ -512,7 +559,7 @@ async def _scan_one_channel(
                     "telegram_message_id": message_id,
                     "raw_text": text,
                     "ocr_text": ocr_text,
-                    "media_path": None,  # photos stay in RAM; hash identifies the media
+                    "media_path": ev_media_path,  # evidence copy exists only for flagged posts
                     "media_hash": media_hash,
                     "phash": phash,
                     "identifiers": json.dumps(msg_idents),
