@@ -1063,9 +1063,51 @@ export default function ScanPage() {
               </div>
 
               {results.length === 0 ? (
-                <div className="tm-card text-center py-14 text-slate-500 text-sm">
-                  No channels matched the filter criteria.
-                </div>
+                activeJob.total_channels_found === 0 &&
+                !searchQuery &&
+                !categoryFilter &&
+                !riskFilter &&
+                !isRunning ? (
+                  <div className="tm-card p-6 text-center space-y-3">
+                    <p className="text-sm font-semibold text-slate-900">
+                      No public channels matched this query in Telegram&apos;s directory
+                    </p>
+                    <p className="text-xs text-slate-600 max-w-xl mx-auto leading-relaxed">
+                      Telegram search only indexes public channel titles/usernames and blocks some
+                      explicit terms. For deep analysis of a specific group use its{" "}
+                      <span className="font-mono text-navy-800">@username</span> or{" "}
+                      <span className="font-mono text-navy-800">t.me/link</span>, or try
+                      Telegram-indexed 1–2 word discovery phrases:
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                      {[
+                        "chill zone",
+                        "party supplies",
+                        "kartoos",
+                        "air gun",
+                        "gaming fund",
+                        "aadhar",
+                      ].map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          onClick={() =>
+                            setCustomSeeds((prev) =>
+                              prev.trim() ? `${prev.trim()}\n${suggestion}` : suggestion
+                            )
+                          }
+                          className="text-xs font-mono bg-navy-50 hover:bg-navy-100 text-navy-900 border border-navy-200 px-2.5 py-1 rounded-md transition-colors"
+                        >
+                          + {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="tm-card text-center py-14 text-slate-500 text-sm">
+                    No channels matched the filter criteria.
+                  </div>
+                )
               ) : (
                 <div>
                   {results.map((r) => (

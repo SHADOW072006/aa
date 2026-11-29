@@ -448,7 +448,10 @@ async def sync_seed_catalogue(db: AsyncSession) -> dict:
     updated = 0
     moved_non_core = 0
 
-    # 1. Move/pause any non-core seeds currently in illegal_trade
+    # 1. Move/pause non-core seeds in illegal_trade & retire superseded default discovery seeds
+    active_discovery_norms = {
+        normalise_seed(entry["seed_text"]) for entry in DISCOVERY_SEED_CATALOGUE
+    }
     existing_rows = (await db.execute(select(SeedProfile))).scalars().all()
     for sp in existing_rows:
         if (sp.profile or "illegal_trade") == "illegal_trade" and sp.threat_category not in core_set:
@@ -458,6 +461,16 @@ async def sync_seed_catalogue(db: AsyncSession) -> dict:
             if not sp.rationale:
                 sp.rationale = "Moved out of default illegal_trade profile during catalogue sync"
             moved_non_core += 1
+        elif (
+            sp.profile == "discovery"
+            and sp.created_source == "default"
+            and sp.seed_text_normalised not in active_discovery_norms
+            and (sp.is_active or sp.status != "paused")
+        ):
+            sp.status = "paused"
+            sp.is_active = False
+            sp.catalogue_version = CATALOGUE_VERSION
+            updated += 1
 
     await db.flush()
 

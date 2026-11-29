@@ -297,13 +297,143 @@ async def _get_job_field(job_id: int, field: str) -> int:
         return getattr(job, field, 0) if job else 0
 
 
+_SEARCH_FILLER_TOKENS = frozenset({
+    "sale", "for", "buy", "sell", "available", "supply", "supplies", "store",
+    "shop", "club", "tools", "service", "services", "india", "indian", "online",
+    "live", "bulk", "wholesale", "wanted", "needed", "required", "daily",
+    "payment", "metal", "delivery", "home", "cod", "chahiye", "hai", "bina",
+    "par", "ke", "sath", "me", "ki", "ka", "on", "with", "and", "or",
+})
+
+# Explicit contraband terms censored by Telegram's directory search (sensitive_enabled=False)
+# mapped to verified Telegram-searchable Hinglish/euphemistic equivalents.
+_TELEGRAM_SAFE_SYNONYMS: Dict[str, List[str]] = {
+    "arms": ["air gun", "kartoos", "bandook", "tactical gear", "hathiyar", "katta"],
+    "drugs": ["charas", "afeem", "chill zone", "party supplies", "green vibes", "cough syrup"],
+    "synthetic_drugs": ["brown sugar", "smack", "chitta", "nasha", "cough syrup", "corex"],
+    "cards": ["bins", "otp bot", "flash usdt", "payin", "payout"],
+    "mules": ["gaming fund", "payin", "payout", "khata", "mule"],
+    "fake_docs": ["document editing", "aadhar", "pan card", "marksheet", "driving licence"],
+    "sim": ["sim wholesale", "bulk sim", "number sale", "otp bot"],
+}
+
+_TOKEN_TO_SYNONYM_GROUP: Dict[str, str] = {
+    **{t: "arms" for t in (
+        "ak47", "rifle", "assault", "pistol", "revolver", "handgun", "shotgun",
+        "carbine", "gun", "weapon", "weapons", "firearm", "firearms", "ammo",
+        "ammunition", "bullets", "cartridges", "katta", "tamancha", "mauser",
+        "glock", "beretta", "silencer", "suppressor", "bore", "hathiyar",
+    )},
+    **{t: "drugs" for t in (
+        "ganja", "cannabis", "marijuana", "weed", "hash", "hashish",
+        "hydroponic", "kush", "psilocybin", "mushrooms", "opium", "poppy",
+    )},
+    **{t: "synthetic_drugs" for t in (
+        "heroin", "cocaine", "coke", "mdma", "molly", "ecstasy", "meth",
+        "methamphetamine", "lsd", "blotter", "ketamine", "amphetamine",
+        "fentanyl", "morphine", "codeine", "phensedyl", "tramadol", "alprazolam",
+    )},
+    **{t: "cards" for t in (
+        "carding", "cvv", "dump", "dumps", "fullz", "skimmer", "cloned", "msr605", "vbv",
+    )},
+    **{t: "mules" for t in (
+        "mule", "bank", "account", "cashout", "netbanking", "payin", "payout", "usdt", "upi",
+    )},
+    **{t: "fake_docs" for t in (
+        "passport", "forged", "fake", "certificate", "degree", "marksheet",
+        "aadhar", "aadhaar", "pan", "licence", "license", "voter",
+    )},
+    **{t: "sim" for t in ("sim", "esim", "burner", "otp")},
+}
+
+
+_TELEGRAM_CENSORED_TOKENS = frozenset({
+    "ak47", "assault", "rifle", "pistol", "revolver", "handgun", "shotgun",
+    "carbine", "gun", "weapon", "weapons", "firearm", "firearms", "ammo",
+    "ammunition", "bullets", "cartridges", "ganja", "cannabis", "marijuana",
+    "weed", "hashish", "carding", "cvv", "dump", "dumps", "fullz", "cashout",
+    "passport",
+})
+
+
+def _build_search_queries(seed: str) -> List[str]:
+    """Build ordered fallback queries when an exact multi-word seed returns 0 Telegram chats."""
+    raw = " ".join((seed or "").strip().split())
+    if not raw:
+        return []
+
+    queries: List[str] = [raw]
+    seen = {raw.lower()}
+
+    def _add(q: str) -> None:
+        cleaned = " ".join(q.strip().split())
+        if cleaned and len(cleaned) >= 3 and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            queries.append(cleaned)
+
+    words = raw.split()
+    lower_words = [w.lower() for w in words]
+
+    # 1) Strip trailing generic/filler modifiers ("chill zone supplies" -> "chill zone")
+    trimmed = list(words)
+    while len(trimmed) > 1 and trimmed[-1].lower() in _SEARCH_FILLER_TOKENS:
+        trimmed.pop()
+    if 1 <= len(trimmed) <= 2 and any(w.lower() not in _TELEGRAM_CENSORED_TOKENS for w in trimmed):
+        _add(" ".join(trimmed))
+
+    # 2) Strip all filler tokens for short core phrase, prioritizing unblocked words first
+    core_words = [w for w in words if w.lower() not in _SEARCH_FILLER_TOKENS]
+    unblocked_core = [w for w in core_words if w.lower() not in _TELEGRAM_CENSORED_TOKENS]
+    for tok in sorted(unblocked_core, key=len, reverse=True)[:2]:
+        if len(tok) >= 4:
+            _add(tok)
+    if len(unblocked_core) >= 2:
+        _add(" ".join(unblocked_core[:2]))
+
+    # 3) Verified Telegram-searchable synonyms for censored explicit contraband terms
+    matched_groups: List[str] = []
+    for tok in lower_words:
+        grp = _TOKEN_TO_SYNONYM_GROUP.get(tok.lstrip("#@"))
+        if grp and grp not in matched_groups:
+            matched_groups.append(grp)
+    for grp in matched_groups:
+        for syn in _TELEGRAM_SAFE_SYNONYMS.get(grp, []):
+            _add(syn)
+
+    return queries
+
+
 async def _search_channels(client, seed: str) -> List:
-    result = await asyncio.wait_for(
-        client(SearchRequest(q=seed, limit=SCAN_MAX_CHANNELS_PER_SEED)),
-        timeout=TELEGRAM_SEARCH_TIMEOUT_SECONDS,
-    )
-    chats = getattr(result, "chats", [])
-    return [c for c in chats if isinstance(c, (Channel, Chat)) and getattr(c, "username", None)]
+    queries = _build_search_queries(seed)
+    collected_by_username: Dict[str, Any] = {}
+
+    for idx, q in enumerate(queries[:7]):
+        if idx > 0:
+            await asyncio.sleep(0.45)
+        try:
+            result = await asyncio.wait_for(
+                client(SearchRequest(q=q, limit=SCAN_MAX_CHANNELS_PER_SEED)),
+                timeout=TELEGRAM_SEARCH_TIMEOUT_SECONDS,
+            )
+        except FloodWaitError:
+            if idx == 0 or not collected_by_username:
+                raise
+            break
+        chats = getattr(result, "chats", [])
+        for c in chats:
+            uname = getattr(c, "username", None)
+            if isinstance(c, (Channel, Chat)) and uname:
+                key = uname.lower()
+                if key not in collected_by_username:
+                    collected_by_username[key] = c
+        # If exact query (or cumulative fallbacks) yielded solid matches, stop early
+        if len(collected_by_username) >= (5 if idx == 0 else 6):
+            break
+
+    if len(collected_by_username) > 0 and queries and len(queries) > 1:
+        logger.debug("Search %r resolved %d channels across fallback queries", seed, len(collected_by_username))
+
+    return list(collected_by_username.values())[:SCAN_MAX_CHANNELS_PER_SEED]
 
 
 async def _deep_network_crawl(client, connected_nodes: Dict[str, list]) -> Dict[str, List[Dict[str, Any]]]:
