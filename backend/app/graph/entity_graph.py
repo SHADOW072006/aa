@@ -14,6 +14,7 @@ get_identifier_ego()   Sub-graph centred on a single identifier (for drill-down)
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
@@ -22,7 +23,7 @@ import networkx as nx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.crud import get_all_identifiers_for_graph, get_entity_links
-from app.db.models import Channel, Identifier, Message
+from app.db.models import Channel, ChannelScanResult, Identifier, Message
 from app.extractors.identifier_extractor import CONTACT_TYPES
 from app.services.minhash_service import get_minhash_index
 from sqlalchemy import select
@@ -220,6 +221,123 @@ async def build_graph(db: AsyncSession) -> nx.Graph:
             edge["reasons"] = sorted(reasons)
             edge["reason"] = ",".join(edge["reasons"])
 
+    # 5) Scan-discovered channels, extracted contact identifiers & connected networks
+    scan_rows = (
+        await db.execute(
+            select(ChannelScanResult).order_by(ChannelScanResult.id.desc())
+        )
+    ).scalars().all()
+    latest_scan_by_ch: Dict[str, ChannelScanResult] = {}
+    for sr in scan_rows:
+        uname = (sr.channel_username or "").strip().lstrip("@")
+        if not uname:
+            continue
+        key = uname.lower()
+        if key not in latest_scan_by_ch:
+            latest_scan_by_ch[key] = sr
+
+    scan_ident_to_channels: Dict[str, List[str]] = defaultdict(list)
+
+    def _merge_edge(u: str, v: str, reason: str, confidence: float) -> None:
+        if u == v:
+            return
+        if not G.has_edge(u, v):
+            G.add_edge(u, v, weight=1.0, reason=reason, reasons=[reason], confidence=confidence)
+        else:
+            edge = G[u][v]
+            reasons = set(edge.get("reasons") or ([edge["reason"]] if edge.get("reason") else []))
+            reasons.add(reason)
+            edge["reasons"] = sorted(reasons)
+            edge["reason"] = ",".join(edge["reasons"])
+            edge["weight"] = float(edge.get("weight", 1.0)) + 1.0
+            edge["confidence"] = max(float(edge.get("confidence", 0.5)), confidence)
+
+    for _key, sr in latest_scan_by_ch.items():
+        uname = (sr.channel_username or "").strip().lstrip("@")
+        ch_node = f"ch:{uname}"
+        try:
+            top_cats = json.loads(sr.top_categories) if sr.top_categories else []
+            if not isinstance(top_cats, list):
+                top_cats = []
+        except Exception:
+            top_cats = []
+
+        ch_meta = {
+            "type": "channel",
+            "raw": uname,
+            "color": "#3b82f6",
+            "title": sr.channel_title or "",
+            "risk_level": sr.risk_level or "LOW",
+            "messages_scanned": int(sr.messages_scanned or 0),
+            "flagged_count": int(sr.flagged_count or 0),
+            "member_count": sr.member_count,
+            "top_categories": top_cats[:6],
+        }
+        if not G.has_node(ch_node):
+            G.add_node(ch_node, **ch_meta)
+        else:
+            G.nodes[ch_node].update({k: v for k, v in ch_meta.items() if v is not None})
+
+        try:
+            idents = json.loads(sr.top_identifiers) if sr.top_identifiers else []
+        except Exception:
+            idents = []
+        for item in idents:
+            if not isinstance(item, dict):
+                continue
+            itype = str(item.get("type") or "").strip().lower()
+            ival = str(item.get("value") or "").strip()
+            if not ival or itype not in CONTACT_TYPES:
+                continue
+            norm = ival.lstrip("@").lower() if itype == "handle" else ival.lower()
+            if norm == uname.lower():
+                continue
+            display_val = f"@{ival.lstrip('@')}" if itype == "handle" else ival
+            if not G.has_node(norm):
+                G.add_node(
+                    norm,
+                    type=itype,
+                    raw=display_val,
+                    color=_RISK_COLORS.get(itype, "#94a3b8"),
+                )
+            _merge_edge(ch_node, norm, "extracted_contact", 0.80)
+            if ch_node not in scan_ident_to_channels[norm]:
+                scan_ident_to_channels[norm].append(ch_node)
+
+        try:
+            c_nodes = json.loads(sr.connected_nodes) if getattr(sr, "connected_nodes", None) else {}
+        except Exception:
+            c_nodes = {}
+        if isinstance(c_nodes, dict):
+            for target_ch in c_nodes.get("channels", []) or []:
+                clean_target = str(target_ch).strip().lstrip("@")
+                if not clean_target or clean_target.lower() == uname.lower():
+                    continue
+                target_node = f"ch:{clean_target}"
+                if not G.has_node(target_node):
+                    G.add_node(target_node, type="channel", raw=clean_target, color="#3b82f6")
+                _merge_edge(ch_node, target_node, "connected_channel", 0.78)
+
+            for bot_handle in c_nodes.get("bots", []) or []:
+                clean_bot = str(bot_handle).strip().lstrip("@").lower()
+                if not clean_bot or clean_bot == uname.lower():
+                    continue
+                if not G.has_node(clean_bot):
+                    G.add_node(
+                        clean_bot,
+                        type="handle",
+                        raw=f"@{clean_bot}",
+                        color=_RISK_COLORS.get("handle", "#8b5cf6"),
+                    )
+                _merge_edge(ch_node, clean_bot, "channel_bot", 0.82)
+
+    # Link scanned channels directly when they share any actor identifier (e.g. shared @handle/UPI/phone)
+    for _norm, ch_list in scan_ident_to_channels.items():
+        if len(ch_list) > 1:
+            for i in range(len(ch_list)):
+                for j in range(i + 1, len(ch_list)):
+                    _merge_edge(ch_list[i], ch_list[j], "shared_identifier", 0.90)
+
     logger.debug("Graph built: %d nodes, %d edges", G.number_of_nodes(), G.number_of_edges())
     return G
 
@@ -245,16 +363,20 @@ def get_graph_json(G: nx.Graph, limit_nodes: int = 500) -> Dict[str, Any]:
     elements: List[Dict] = []
 
     for node, data in sub.nodes(data=True):
-        elements.append({
-            "data": {
-                "id": node,
-                "label": node[:30] + ("…" if len(node) > 30 else ""),
-                "raw": data.get("raw", node),
-                "type": data.get("type", "unknown"),
-                "color": data.get("color", "#94a3b8"),
-                "degree": sub.degree(node),
-            }
-        })
+        raw_lbl = str(data.get("raw", node) or node)
+        display_text = raw_lbl if data.get("type") == "handle" else node
+        node_payload: Dict[str, Any] = {
+            "id": node,
+            "label": display_text[:30] + ("…" if len(display_text) > 30 else ""),
+            "raw": raw_lbl,
+            "type": data.get("type", "unknown"),
+            "color": data.get("color", "#94a3b8"),
+            "degree": sub.degree(node),
+        }
+        for opt_key in ("title", "risk_level", "messages_scanned", "flagged_count", "member_count", "top_categories"):
+            if opt_key in data and data[opt_key] is not None:
+                node_payload[opt_key] = data[opt_key]
+        elements.append({"data": node_payload})
 
     for src, tgt, data in sub.edges(data=True):
         elements.append({
@@ -278,7 +400,23 @@ def get_graph_json(G: nx.Graph, limit_nodes: int = 500) -> Dict[str, Any]:
 
 def get_identifier_ego(G: nx.Graph, identifier: str, radius: int = 2) -> Dict[str, Any]:
     """Sub-graph centred on one identifier node, up to `radius` hops."""
-    if identifier not in G:
+    candidates = [
+        identifier,
+        identifier.strip(),
+        identifier.strip().lstrip("@").lower(),
+        f"ch:{identifier.strip().lstrip('@')}",
+    ]
+    resolved = next((c for c in candidates if c in G), None)
+    if resolved is None:
+        lower_target = identifier.strip().lstrip("@").lower()
+        resolved = next(
+            (
+                n for n in G.nodes
+                if (str(n)[3:] if str(n).startswith("ch:") else str(n)).lstrip("@").lower() == lower_target
+            ),
+            None,
+        )
+    if resolved is None:
         return {"elements": [], "node_count": 0, "edge_count": 0, "cluster_count": 0}
-    ego = nx.ego_graph(G, identifier, radius=radius)
+    ego = nx.ego_graph(G, resolved, radius=radius)
     return get_graph_json(ego, limit_nodes=200)
