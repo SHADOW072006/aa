@@ -50,9 +50,11 @@ class Settings(BaseSettings):
     ERROR_STATE_WINDOW_HOURS: int = 24
     ERROR_STATE_THRESHOLD: int = 3
 
-    # Scheduler concurrency and timing
-    COLLECTOR_MAX_CONCURRENT: int = 3
-    COLLECTOR_SCHEDULER_INTERVAL: int = 10   # seconds between scheduler ticks
+    # Scheduler concurrency and timing — increased for multi-threaded ingestion
+    COLLECTOR_MAX_CONCURRENT: int = 10       # parallel channel slots (asyncio, I/O-bound safe)
+    COLLECTOR_SCHEDULER_INTERVAL: int = 3    # seconds between scheduler ticks (tighter loop)
+    SCAN_CONCURRENT_MESSAGES: int = 8        # parallel OCR / classify workers per scan
+    SCAN_CONCURRENT_CHANNELS: int = 5        # parallel channel scans inside one scan job
 
     # Error / FloodWait backoff
     MAX_BACKOFF_SECONDS: int = 3600          # cap for FloodWait next_poll_at offset

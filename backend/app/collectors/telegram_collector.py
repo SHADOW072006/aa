@@ -137,9 +137,19 @@ class TelegramCollector:
 
         logger.info("Channel %s: %d new message(s) after msg_id=%d", channel_row.username, len(messages), last_seen_id)
         last_id = last_seen_id
+
+        # Process up to SCAN_CONCURRENT_MESSAGES messages concurrently.
+        # We preserve order for last_id tracking by running them in bounded batches.
+        _proc_sem = asyncio.Semaphore(settings.SCAN_CONCURRENT_MESSAGES)
+
+        async def _process_bounded(tg_msg) -> None:
+            async with _proc_sem:
+                await self._process_message(tg_msg, channel_row)
+
         for tg_msg in messages:
             last_id = max(last_id, tg_msg.id)
-            await self._process_message(tg_msg, channel_row)
+
+        await asyncio.gather(*(_process_bounded(m) for m in messages), return_exceptions=True)
 
         async with get_session() as db:
             await mark_channel_fetched(db, channel_row.id, last_id)

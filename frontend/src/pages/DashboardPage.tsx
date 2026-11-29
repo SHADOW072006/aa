@@ -30,6 +30,7 @@ import {
   fetchAlertStats,
   fetchAlerts,
   fetchChannels,
+  fetchScanHits,
   fetchScanJobs,
   getChannelPdfUrl,
   reviewAlert,
@@ -54,6 +55,57 @@ const CONTACT_TYPES = new Set([
   "bank_card",
   "ifsc",
 ]);
+
+const DRUG_CATEGORY_MARKERS = [
+  "drug",
+  "narcotic",
+  "narcotics",
+  "cartel",
+  "heroin",
+  "cocaine",
+  "methamphetamine",
+  "meth",
+  "mdma",
+  "cannabis",
+  "psilocybin",
+  "opioid",
+  "fentanyl",
+  "injection_drug",
+];
+
+const CYBER_FRAUD_CATEGORY_MARKERS = [
+  "cyber",
+  "fraud",
+  "scam",
+  "phishing",
+  "stealer",
+  "carding",
+  "mule",
+  "account_sale",
+  "card_sale",
+  "sim_sale",
+  "ransomware",
+  "otp",
+  "sextortion",
+  "blackmail",
+  "extortion",
+  "hawala",
+  "digital_arrest",
+  "pig_butchering",
+];
+
+function isCategoryInFamily(categories: string[], markers: string[]): boolean {
+  return categories.some((category) =>
+    markers.some((marker) => category.toLowerCase().includes(marker))
+  );
+}
+
+function riskLabelForAverage(score: number): "LOW" | "GUARDED" | "ELEVATED" | "SEVERE" {
+  if (score >= 0.75) return "SEVERE";
+  if (score >= 0.55) return "ELEVATED";
+  if (score >= 0.35) return "GUARDED";
+  return "LOW";
+}
 
 function postDate(a: Alert): Date {
   return new Date(a.message?.created_at ?? a.created_at);
@@ -99,14 +151,18 @@ export default function DashboardPage() {
   const load = async () => {
     setLoading(true);
     try {
-      const [s, a, chList, jobs] = await Promise.all([
-        fetchAlertStats(),
+      const [s, a, hits, chList, jobs] = await Promise.all([
+        fetchAlertStats({ include_scan: true }),
         fetchAlerts({ limit: 200 }),
+        // Channel-scan findings live outside the alerts table; merge them in.
+        fetchScanHits({ limit: 200 }).catch(() => [] as Alert[]),
         fetchChannels().catch(() => [] as Channel[]),
         fetchScanJobs(0, 5).catch(() => [] as ScanJob[]),
       ]);
       setStats(s);
-      setAlerts(a);
+      setAlerts(
+        [...a, ...hits].sort((x, y) => postDate(y).getTime() - postDate(x).getTime())
+      );
       setChannels(chList);
       setScanJobs(jobs);
       setError(null);
@@ -243,6 +299,30 @@ export default function DashboardPage() {
       return true;
     });
   }, [groupedAll, queueTab]);
+
+  const domainRisk = useMemo(() => {
+    const summarize = (markers: string[]) => {
+      const matches = rangeAlerts.filter((a) =>
+        isCategoryInFamily(a.categories ?? [], markers)
+      );
+      const high = matches.filter((a) => a.risk_level === "HIGH").length;
+      const avgScore = matches.length
+        ? matches.reduce((sum, a) => sum + (Number(a.score) || 0), 0) / matches.length
+        : 0;
+      return {
+        count: matches.length,
+        high,
+        highShare: matches.length ? Math.round((high / matches.length) * 100) : 0,
+        avgScore,
+        label: riskLabelForAverage(avgScore),
+      };
+    };
+
+    return {
+      drugs: summarize(DRUG_CATEGORY_MARKERS),
+      cyber: summarize(CYBER_FRAUD_CATEGORY_MARKERS),
+    };
+  }, [rangeAlerts]);
 
   const topChannelForExport = queueItems[0]?.representative.message.channel_username ?? null;
 
@@ -541,6 +621,74 @@ export default function DashboardPage() {
         ))}
       </div>
 
+      {/* ═════════ Domain Risk Row ═════════ */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {[
+          {
+            title: "Drug Trafficking Risk",
+            data: domainRisk.drugs,
+            icon: AlertTriangle,
+            iconCls: "bg-red-50 text-red-700",
+            barCls: "bg-red-600",
+          },
+          {
+            title: "Cyber & Fraud Risk",
+            data: domainRisk.cyber,
+            icon: Shield,
+            iconCls: "bg-sky-50 text-sky-700",
+            barCls: "bg-sky-600",
+          },
+        ].map(({ title, data, icon: Icon, iconCls, barCls }) => {
+          const labelCls =
+            data.label === "SEVERE"
+              ? "text-red-700 bg-red-50 border-red-200"
+              : data.label === "ELEVATED"
+              ? "text-amber-800 bg-amber-50 border-amber-200"
+              : data.label === "GUARDED"
+              ? "text-sky-700 bg-sky-50 border-sky-200"
+              : "text-emerald-700 bg-emerald-50 border-emerald-200";
+          return (
+            <div key={title} className="tm-card p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${iconCls}`}>
+                    <Icon size={17} />
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">{title}</p>
+                    <p className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">
+                      {data.count}
+                      <span className="text-xs font-medium text-slate-500 ml-1.5">alerts</span>
+                    </p>
+                  </div>
+                </div>
+                <span className={`text-[11px] font-bold px-2 py-1 rounded-full border ${labelCls}`}>
+                  {data.label}
+                </span>
+              </div>
+              <div className="mt-3">
+                <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                  <span>Average risk score</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    {(data.avgScore * 100).toFixed(0)}%
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${barCls}`}
+                    style={{ width: `${Math.max(0, Math.min(100, data.avgScore * 100))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between mt-2 text-[11px] text-slate-500">
+                  <span>{data.high} high-risk alerts</span>
+                  <span>{data.highShare}% of domain alerts</span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
       {/* ═════════ Middle Analytics Row ═════════ */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-5">
@@ -683,7 +831,7 @@ export default function DashboardPage() {
                     return (
                       <tr key={a.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-2.5 pr-3 font-mono font-semibold text-slate-800">
-                          #{a.id}
+                          {a.source === "scan" ? `S-${a.evidence_message_id}` : `#${a.id}`}
                         </td>
                         <td className="py-2.5 pr-3">
                           <button
@@ -731,7 +879,9 @@ export default function DashboardPage() {
                           {formatRelativeTime(postDate(a), true)}
                         </td>
                         <td className="py-2.5 text-right whitespace-nowrap">
-                          {a.is_reviewed ? (
+                          {/* Scan hits aren't Alert rows, so the alert review
+                              endpoint can't mark them; open the dossier instead. */}
+                          {a.is_reviewed || a.source === "scan" ? (
                             <button
                               onClick={() => setInspectUsername(a.message.channel_username)}
                               className="text-[11px] text-navy-700 hover:underline font-medium"

@@ -167,8 +167,11 @@ def _latest_flagged_obs_ids():
     A message re-scanned by several jobs has several observations; only the
     latest classification counts, so each message is one scan hit.
     """
+    # Only observations produced by scan jobs: imports/live collection also
+    # write evidence observations, but those already have Alert rows.
     latest = (
         select(func.max(EvidenceObservation.id).label("obs_id"))
+        .where(EvidenceObservation.scan_job_id.isnot(None))
         .group_by(EvidenceObservation.evidence_message_id)
         .subquery()
     )

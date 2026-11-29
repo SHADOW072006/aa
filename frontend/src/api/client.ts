@@ -147,6 +147,10 @@ export interface Alert {
   created_at: string;
   message: MessageSnapshot;
   disposition?: string | null;
+  /** "scan" for channel-scan findings from /alerts/scan-hits; absent for live alerts. */
+  source?: "scan";
+  evidence_message_id?: number;
+  scan_job_id?: number | null;
 }
 
 export interface AlertStats {
@@ -155,6 +159,8 @@ export interface AlertStats {
   total: number;
   unreviewed?: number;
   top_categories?: Array<{ category: string; count: number }>;
+  /** Present when requested with include_scan: the scan-hit share of the totals. */
+  scan?: { HIGH: number; MEDIUM: number; unreviewed: number };
 }
 
 export interface GraphData {
@@ -179,8 +185,12 @@ export const fetchAlerts = (params?: {
   limit?: number;
 }) => api.get<Alert[]>("/alerts/", { params }).then((r) => r.data);
 
-export const fetchAlertStats = () =>
-  api.get<AlertStats>("/alerts/stats").then((r) => r.data);
+export const fetchAlertStats = (params?: { include_scan?: boolean }) =>
+  api.get<AlertStats>("/alerts/stats", { params }).then((r) => r.data);
+
+/** MEDIUM/HIGH channel-scan findings, shaped like alerts (id is negative). */
+export const fetchScanHits = (params?: { risk_level?: string; skip?: number; limit?: number }) =>
+  api.get<Alert[]>("/alerts/scan-hits", { params }).then((r) => r.data);
 
 export const reviewAlert = (id: number) =>
   api.patch(`/alerts/${id}/review`, { reviewed_by: "analyst" });

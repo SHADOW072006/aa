@@ -91,8 +91,8 @@ class ChannelScheduler:
     async def _tick(self) -> None:
         """Single scheduler tick: query due channels and dispatch tasks."""
         now = datetime.utcnow()
-        # Fetch more than MAX_CONCURRENT so we can skip already-running ones
-        fetch_limit = settings.COLLECTOR_MAX_CONCURRENT * 4
+        # Fetch generously more than MAX_CONCURRENT so we can skip already-running ones
+        fetch_limit = settings.COLLECTOR_MAX_CONCURRENT * 6
 
         async with get_session() as db:
             due = await get_due_channels(db, now=now, limit=fetch_limit)
@@ -112,7 +112,10 @@ class ChannelScheduler:
             dispatched += 1
 
         if dispatched:
-            logger.debug("Scheduler tick: dispatched %d channel(s)", dispatched)
+            logger.info(
+                "Scheduler tick: dispatched %d channel(s) | in-flight=%d / max=%d",
+                dispatched, len(self._running_ids), settings.COLLECTOR_MAX_CONCURRENT,
+            )
 
     # ------------------------------------------------------------------
     # Collection task for one channel

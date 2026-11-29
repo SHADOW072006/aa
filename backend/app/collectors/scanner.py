@@ -159,19 +159,46 @@ async def _run_scan_job(
         if not channel_targets and not keyword_seeds:
             keyword_seeds = [e["seed_text"] for e in DISCOVERY_SEED_CATALOGUE]
 
+        # Thread-safe bump helper — increments atomic job counters
+        _bump_lock = asyncio.Lock()
+
         async def _bump_job(**fields) -> None:
-            async with get_session() as db:
-                result = await db.execute(
-                    __import__("sqlalchemy").select(ScanJob).where(ScanJob.id == job_id)
-                )
-                job = result.scalar_one_or_none()
-                if job:
-                    for k, v in fields.items():
-                        setattr(job, k, (getattr(job, k) or 0) + v)
+            async with _bump_lock:
+                async with get_session() as db:
+                    result = await db.execute(
+                        __import__("sqlalchemy").select(ScanJob).where(ScanJob.id == job_id)
+                    )
+                    job = result.scalar_one_or_none()
+                    if job:
+                        for k, v in fields.items():
+                            setattr(job, k, (getattr(job, k) or 0) + v)
+
+        # Semaphore: at most SCAN_CONCURRENT_CHANNELS parallel channel scans
+        _ch_sem = asyncio.Semaphore(settings.SCAN_CONCURRENT_CHANNELS)
+
+        async def _scan_channel_safe(slug: str, entity, seed_term: str, deep: bool) -> None:
+            """Wrapper — acquires concurrency slot, then scans one channel."""
+            async with _ch_sem:
+                try:
+                    await _scan_one_channel(
+                        client, entity, slug, job_id,
+                        seed_term=seed_term,
+                        query_variant_id=None,
+                        mode=mode,
+                        deep=deep,
+                    )
+                except FloodWaitError as fwe:
+                    logger.warning("FloodWait scanning @%s — sleeping %ds", slug, fwe.seconds)
+                    await asyncio.sleep(fwe.seconds + 5)
+                except Exception as exc:
+                    logger.warning("Error scanning @%s: %s", slug, exc)
 
         # ------------------------------------------------------------------
         # Phase A — deep scan of specific channels (link / @username)
+        #   Resolve all entities first (sequential, cheap), then scan them
+        #   concurrently up to SCAN_CONCURRENT_CHANNELS slots.
         # ------------------------------------------------------------------
+        phase_a_tasks: List[asyncio.Task] = []
         for slug in channel_targets:
             if slug.lower() in seen_usernames:
                 continue
@@ -190,34 +217,32 @@ async def _run_scan_job(
             except Exception as exc:
                 logger.warning("Could not resolve @%s: %s", slug, exc)
                 continue
-            try:
-                await _bump_job(total_channels_found=1)
-                await _scan_one_channel(
-                    client, entity, slug, job_id,
-                    seed_term=slug,
-                    query_variant_id=None,
-                    mode=mode,
-                    deep=True,
-                )
-            except FloodWaitError as fwe:
-                logger.warning("FloodWait scanning @%s — sleeping %ds", slug, fwe.seconds)
-                await asyncio.sleep(fwe.seconds + 5)
-            await asyncio.sleep(SCAN_RATE_LIMIT_SECONDS)
+            await _bump_job(total_channels_found=1)
+            task = asyncio.create_task(_scan_channel_safe(slug, entity, slug, deep=True))
+            phase_a_tasks.append(task)
+            # Stagger task launches slightly to avoid burst flooding
+            await asyncio.sleep(0.3)
+
+        if phase_a_tasks:
+            logger.info("Phase A: waiting for %d concurrent channel scan(s)", len(phase_a_tasks))
+            await asyncio.gather(*phase_a_tasks, return_exceptions=True)
 
         # ------------------------------------------------------------------
         # Phase B — keyword discovery search over the seed catalogue
+        #   Search is sequential (Telegram search API is a single endpoint),
+        #   but all discovered channels from each seed are scanned concurrently.
         # ------------------------------------------------------------------
         for seed in keyword_seeds:
             try:
                 found = await _search_channels(client, seed)
-                await _bump_job(total_channels_found=len(
-                    [c for c in found if getattr(c, "username", None)
-                     and getattr(c, "username").lower() not in seen_usernames]
-                ))
+                new_chats = [
+                    c for c in found
+                    if getattr(c, "username", None)
+                    and getattr(c, "username", "").lower() not in seen_usernames
+                ]
+                await _bump_job(total_channels_found=len(new_chats))
 
-                # Telegram search does not index many small channels by exact
-                # handle — when a username-shaped seed finds nothing, resolve
-                # it directly and deep-scan it.
+                # When a username-shaped seed finds nothing, try a direct resolve
                 if not found and _USERNAME_RE.match(seed):
                     try:
                         entity = await asyncio.wait_for(
@@ -226,14 +251,10 @@ async def _run_scan_job(
                         if getattr(entity, "username", None):
                             seen_usernames.add(seed.lower())
                             await _bump_job(total_channels_found=1)
-                            await _scan_one_channel(
-                                client, entity, seed, job_id,
-                                seed_term=seed,
-                                query_variant_id=None,
-                                mode=mode,
-                                deep=True,
+                            task = asyncio.create_task(
+                                _scan_channel_safe(seed, entity, seed, deep=True)
                             )
-                            await asyncio.sleep(SCAN_RATE_LIMIT_SECONDS)
+                            await asyncio.gather(task, return_exceptions=True)
                             continue
                     except FloodWaitError as fwe:
                         logger.warning("FloodWait resolving %r — sleeping %ds", seed, fwe.seconds)
@@ -244,18 +265,23 @@ async def _run_scan_job(
                     except Exception as exc:
                         logger.warning("Direct resolve failed for %r: %s", seed, exc)
 
-                for chat in found:
+                # Fan out all chats for this seed concurrently
+                seed_tasks: List[asyncio.Task] = []
+                for chat in new_chats:
                     username = getattr(chat, "username", None)
-                    if not username or username.lower() in seen_usernames:
+                    if not username:
                         continue
                     seen_usernames.add(username.lower())
-                    await _scan_one_channel(
-                        client, chat, seed, job_id,
-                        seed_term=seed,
-                        query_variant_id=None,
-                        mode=mode,
+                    t = asyncio.create_task(_scan_channel_safe(username, chat, seed, deep=False))
+                    seed_tasks.append(t)
+                    await asyncio.sleep(0.2)  # stagger
+
+                if seed_tasks:
+                    logger.info(
+                        "Phase B seed=%r: fanning out %d channel scan(s) concurrently",
+                        seed, len(seed_tasks),
                     )
-                    await asyncio.sleep(SCAN_RATE_LIMIT_SECONDS)
+                    await asyncio.gather(*seed_tasks, return_exceptions=True)
 
             except FloodWaitError as fwe:
                 logger.warning("FloodWait during scan seed=%s — sleeping %ds", seed, fwe.seconds)
@@ -584,7 +610,7 @@ async def _scan_one_channel(
         # Run OCR concurrently (bounded) across in-memory images, freeing buffers immediately.
         ocr_items = [item for item in collected_msgs if item["image_bytes"] is not None]
         if ocr_items:
-            sem = asyncio.Semaphore(3)
+            sem = asyncio.Semaphore(settings.SCAN_CONCURRENT_MESSAGES)
 
             async def _run_item_ocr(item: Dict[str, Any]) -> None:
                 async with sem:

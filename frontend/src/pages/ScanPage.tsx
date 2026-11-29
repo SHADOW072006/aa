@@ -332,11 +332,13 @@ function ScanLoadingScreen({
 function ResultRow({
   result,
   jobId,
+  jobDone,
   onAdded,
   onInspect,
 }: {
   result: ChannelScanResult;
   jobId: number;
+  jobDone: boolean;
   onAdded: (resultId: number) => void;
   onInspect: (username: string) => void;
 }) {
@@ -459,6 +461,7 @@ function ResultRow({
             Dossier
           </button>
 
+          {jobDone && (
           <button
             type="button"
             onClick={handleExportPdf}
@@ -469,6 +472,7 @@ function ResultRow({
             <FileDown size={12} />
             {downloadingPdf ? "..." : "PDF"}
           </button>
+          )}
 
           {added ? (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
@@ -1134,6 +1138,7 @@ export default function ScanPage() {
                       key={r.id}
                       result={r}
                       jobId={activeJob.id}
+                      jobDone={activeJob.status === "done" || activeJob.status === "interrupted"}
                       onAdded={handleAdded}
                       onInspect={(un) => setInspectUsername(un)}
                     />
