@@ -424,11 +424,13 @@ def generate_scan_job_pdf(job: Dict[str, Any], results: List[Dict[str, Any]]) ->
             box_content.append(Paragraph(f"<b>Extracted Identifiers:</b> {ident_text}", styles["Body"]))
             box_content.append(Spacer(1, 4))
 
-            # Sample messages
+            # Sample messages — prefer intercepts that carry an image/OCR:
+            # those are the evidentiary ones an investigator needs to see.
             msgs = ch.get("sample_messages", [])
             if msgs:
                 box_content.append(Paragraph("<b>Flagged Intercepts / Evidence:</b>", styles["Heading3"]))
-                for m in msgs[:2]:
+                ocr_msgs = [m for m in msgs if (m.get("ocr_text") or m.get("media_path"))]
+                for m in (ocr_msgs + msgs)[:2]:
                     txt = m.get("text", "").replace("\n", " ")[:250]
                     sc = m.get("score", 0)
                     terms = ", ".join(m.get("matched_terms", []))

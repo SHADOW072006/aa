@@ -132,7 +132,7 @@ def test_scan_job_pdf_embeds_image_for_ocr_intercept(tmp_path):
             }],
         )
 
-    with_img = _job({"id": 1, "text": "caption", "score": 0.9, "matched_terms": ["fake documents"],
+    with_img = _job({"id": 2, "text": "caption", "score": 0.8, "matched_terms": ["fake documents"],
                      "ocr_text": "OCR TEXT FROM POSTER", "media_path": str(img_path)})
     ocr_only = _job({"id": 1, "text": "caption", "score": 0.9, "matched_terms": ["fake documents"],
                      "ocr_text": "OCR TEXT FROM POSTER", "media_path": None})
@@ -140,3 +140,21 @@ def test_scan_job_pdf_embeds_image_for_ocr_intercept(tmp_path):
     assert b"DCTDecode" in with_img           # real poster embedded
     assert b"DCTDecode" not in ocr_only        # OCR text alone never invents an image
     assert ocr_only.startswith(b"%PDF")
+
+    # a high-scoring but text-only sample listed FIRST must not hide the
+    # image-bearing intercept: the box prefers OCR/media samples
+    both = generate_scan_job_pdf(
+        {"id": 7, "status": "done", "seed_terms": ["seed"], "total_flagged": 2},
+        [{
+            "channel_username": "job_pdf_chan", "channel_title": "Job PDF Channel",
+            "risk_level": "HIGH", "avg_score": 0.9, "messages_scanned": 10,
+            "flagged_count": 2, "top_categories": ["fake_docs"], "top_identifiers": [],
+            "sample_messages": [
+                {"id": 1, "text": "text-only higher score", "score": 0.95,
+                 "matched_terms": ["fake documents"], "ocr_text": None, "media_path": None},
+                {"id": 2, "text": "poster intercept", "score": 0.8,
+                 "matched_terms": ["fake documents"], "ocr_text": "OCR TEXT", "media_path": str(img_path)},
+            ],
+        }],
+    )
+    assert b"DCTDecode" in both
