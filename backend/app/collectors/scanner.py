@@ -13,6 +13,7 @@ from telethon.tl.functions.contacts import SearchRequest
 from telethon.tl.types import Channel, Chat
 
 from app.classifiers.classifier import classify
+from app.classifiers.risk_engine import load_network_context_index, resolve_message_network_signals
 from app.core.config import settings
 from app.collectors.import_handler import _cached_ocr_bytes, _image_phash_bytes
 from app.db.crud import (
@@ -502,14 +503,16 @@ async def _scan_one_channel(
     profile_cls = classify(profile_text) if profile_text else None
     has_illicit_profile = bool(profile_cls and profile_cls.categories)
 
-    # Check if already in watchlist
+    # Check if already in watchlist and snapshot graph/network scoring context once
     from sqlalchemy import select
     async with get_session() as db:
         from app.db.models import Channel as DBChannel
         existing_ch = (await db.execute(
             select(DBChannel).where(DBChannel.username == username)
         )).scalar_one_or_none()
+        net_ctx_index = await load_network_context_index(db)
     already_monitored = existing_ch is not None and existing_ch.is_active
+    profile_has_contact = bool(extract(profile_text)) if profile_text else False
 
     scores: List[float] = []
     flagged_scores: List[float] = []
@@ -613,10 +616,39 @@ async def _scan_one_channel(
             if not combined_text.strip():
                 continue
 
+            # Forward source
+            fwd_source = None
+            fwd_name = None
+            fwd_channel_id = None
+            if hasattr(msg, "fwd_from") and msg.fwd_from:
+                fwd_name = getattr(msg.fwd_from, "from_name", None)
+                fwd_channel_id = getattr(msg.fwd_from, "channel_id", None)
+                if fwd_name:
+                    fwd_source = fwd_name
+                    connected_channels.add(fwd_source)
+                elif fwd_channel_id:
+                    fwd_source = f"channel_{fwd_channel_id}"
+
             extracted_idents = extract(combined_text)
-            r = classify(combined_text)
+            net_signals = resolve_message_network_signals(
+                net_ctx_index,
+                channel_username=username,
+                channel_id=existing_ch.id if existing_ch else None,
+                text=text,
+                extracted_idents=extracted_idents,
+                phash=phash,
+                fwd_from_name=fwd_name,
+                fwd_channel_id=fwd_channel_id,
+            )
+            classify_ctx = {
+                "caption_text": text,
+                "ocr_text": ocr_text,
+                "bio_has_contact": (not extracted_idents and profile_has_contact),
+                **net_signals,
+            }
+            r = classify(combined_text, context=classify_ctx)
             if has_illicit_profile and not r.is_flagged and (extracted_idents or "@" in combined_text):
-                corroborated = classify(f"{profile_text} | {combined_text}")
+                corroborated = classify(f"{profile_text} | {combined_text}", context=classify_ctx)
                 if corroborated.score > r.score:
                     r = corroborated
             scores.append(r.score)
@@ -654,15 +686,6 @@ async def _scan_one_channel(
                     else:
                         connected_urls.add(ident.value[:60])
 
-            # Forward source
-            fwd_source = None
-            if hasattr(msg, "fwd_from") and msg.fwd_from:
-                if getattr(msg.fwd_from, "from_name", None):
-                    fwd_source = msg.fwd_from.from_name
-                    connected_channels.add(fwd_source)
-                elif getattr(msg.fwd_from, "channel_id", None):
-                    fwd_source = f"channel_{msg.fwd_from.channel_id}"
-
             if r.is_flagged:
                 msg_date = getattr(msg, "date", None)
                 matched_terms = [t["term"] for t in r.evidence.get("matched_terms", [])] if r.evidence else []
@@ -673,7 +696,10 @@ async def _scan_one_channel(
                     "date": msg_date.isoformat() if msg_date else None,
                     "text": display_text[:800],
                     "ocr_text": ocr_text,
-                    "score": round(r.score, 3),
+                    "score": round(r.score, 4),
+                    "risk_points": r.risk_points,
+                    "risk_tier": r.risk_tier,
+                    "risk_engine": r.risk_engine,
                     "categories": r.categories,
                     "risk_level": r.risk_level,
                     "matched_terms": matched_terms,
@@ -736,34 +762,30 @@ async def _scan_one_channel(
     top_categories = [cat for cat, _ in category_counter.most_common(8)]
     is_channel_serious = any(c in CRITICAL_CATEGORIES or c in HIGH_CATEGORIES for c in top_categories)
 
-    # Both category tier AND score must justify the level.
-    # Prevents HIGH labels on channels with weak average scores.
-    _high_min = settings.SCAN_HIGH_RISK_MIN_SCORE
-    _med_min = settings.SCAN_MEDIUM_RISK_MIN_SCORE
+    # Align channel-level severity & risk with the 30-Point Risk Engine
+    flagged_pts = round(flagged_avg * 30.0, 2)
     _only_petty = (
         bool(top_categories)
         and all(c in PETTY_CATEGORIES for c in top_categories)
     )
 
-    if any(c in CRITICAL_CATEGORIES for c in top_categories) and flagged_avg >= _med_min:
+    if any(c in CRITICAL_CATEGORIES for c in top_categories) and flagged_pts >= 18.0:
         channel_severity = "CRITICAL"
         channel_risk = "HIGH"
-    elif any(c in HIGH_CATEGORIES for c in top_categories):
+    elif flagged_pts >= 24.0 and high_count >= 1:
+        channel_severity = "CRITICAL"
+        channel_risk = "HIGH"
+    elif any(c in HIGH_CATEGORIES for c in top_categories) and (flagged_pts >= 18.0 or high_count >= 1):
         channel_severity = "HIGH"
-        if flagged_avg >= _high_min and high_count >= 2:
-            channel_risk = "HIGH"
-        elif flagged_avg >= _med_min and (high_count >= 1 or medium_count >= 3):
-            channel_risk = "MEDIUM"
-        else:
-            channel_risk = "LOW"
+        channel_risk = "HIGH"
+    elif flagged_pts >= 18.0 and (high_count >= 1 or medium_count >= 2):
+        channel_severity = "HIGH"
+        channel_risk = "HIGH"
     elif _only_petty:
         channel_severity = "PETTY"
         channel_risk = "LOW"
-    elif flagged_avg >= _high_min and high_count >= 2:
-        channel_severity = "MEDIUM"
-        channel_risk = "HIGH"
-    elif flagged_avg >= _med_min and (high_count >= 1 or medium_count >= 3):
-        channel_severity = "MEDIUM"
+    elif flagged_pts >= 10.5 or medium_count >= 1 or high_count >= 1:
+        channel_severity = "HIGH" if any(c in HIGH_CATEGORIES for c in top_categories) else "MEDIUM"
         channel_risk = "MEDIUM"
     else:
         channel_severity = "LOW"

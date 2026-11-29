@@ -78,8 +78,8 @@ class Settings(BaseSettings):
     # Analyst review & evaluation
     MIN_REVIEWED_FOR_METRIC: int = 20
 
-    # Stage 3: Intent-aware explainable scoring weights
-    SCORING_VERSION: str = "intent_v3"
+    # Stage 3 / 30-Point Risk Engine scoring version & fallback thresholds
+    SCORING_VERSION: str = "risk_30pt_v1"
     SCORE_CATEGORY_WEIGHT: float = 0.55
     SCORE_INTENT_WEIGHT: float = 0.25
     SCORE_CONTACT_WEIGHT: float = 0.20

@@ -55,7 +55,9 @@ import {
   formatRelativeTime,
   stripChannelPrefix,
 } from "../utils/formatters";
+import { bindSafeCyViewport, fitCySafely, zoomCyCentered } from "../utils/cyViewport";
 import HighlightedText from "./HighlightedText";
+import RiskBreakdownCard from "./RiskBreakdownCard";
 import ScoreBreakdownPanel, { type ScoreBreakdownData } from "./ScoreBreakdownPanel";
 
 interface Props {
@@ -843,7 +845,7 @@ export default function ChannelDetailModal({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => cyRef?.fit(undefined, 30)}
+                        onClick={() => fitCySafely(cyRef, 30)}
                         className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
                         title="Fit network"
                       >
@@ -874,7 +876,7 @@ export default function ChannelDetailModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => cyRef?.zoom(cyRef.zoom() * 1.25)}
+                        onClick={() => zoomCyCentered(cyRef, 1.25)}
                         className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
                         title="Zoom in"
                       >
@@ -882,7 +884,7 @@ export default function ChannelDetailModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => cyRef?.zoom(cyRef.zoom() * 0.8)}
+                        onClick={() => zoomCyCentered(cyRef, 0.8)}
                         className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
                         title="Zoom out"
                       >
@@ -894,25 +896,33 @@ export default function ChannelDetailModal({
                   <div className="h-[360px] bg-slate-50 border border-slate-200 rounded-xl relative overflow-hidden">
                     {network && network.elements.length > 0 ? (
                       <CytoscapeComponent
+                        key={`${cleanUsername}-${network.elements.length}`}
                         elements={network.elements as any}
                         stylesheet={CY_MODAL_STYLESHEET as any}
+                        wheelSensitivity={0.18}
                         style={{ width: "100%", height: "100%" }}
                         layout={{
                           name: "concentric",
-                          concentric: (node: any) => (node.data("is_root") ? 10 : 2),
+                          concentric: (node: any) => {
+                            if (node.data("is_root")) return 12;
+                            const t = String(node.data("type") ?? "");
+                            if (t === "channel") return 8;
+                            if (t === "handle") return 4;
+                            return 1;
+                          },
                           levelWidth: () => 1,
-                          padding: 40,
+                          minNodeSpacing: 14,
+                          spacingFactor: 0.65,
+                          padding: 32,
                           animate: false,
-                        }}
+                        } as any}
                         cy={(cy) => {
                           setCyRef(cy);
-                          cy.removeAllListeners();
+                          cy.off("tap pan layoutstop");
                           cy.on("tap", "node", (evt) => {
                             setSelectedGraphNode(evt.target.data());
                           });
-                          cy.one("layoutstop", () => {
-                            cy.fit(undefined, 32);
-                          });
+                          bindSafeCyViewport(cy, 30);
                         }}
                       />
                     ) : (
@@ -1102,8 +1112,15 @@ export default function ChannelDetailModal({
                                 Intercept #{i + 1}
                               </span>
                               <span className="bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full text-[11px] font-semibold">
-                                {(msg.score * 100).toFixed(0)}% Threat
+                                {msg.risk_points != null
+                                  ? `${msg.risk_points.toFixed(1)}/30 pts (${(msg.score * 100).toFixed(0)}%)`
+                                  : `${(msg.score * 100).toFixed(0)}% Threat`}
                               </span>
+                              {msg.risk_tier && (
+                                <span className="bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                  {msg.risk_tier}
+                                </span>
+                              )}
                               {msg.is_new_watchlist && (
                                 <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full text-[10px] font-semibold">
                                   New Watchlist Msg
@@ -1203,6 +1220,10 @@ export default function ChannelDetailModal({
                               ))}
                             </div>
                           )}
+
+                          {msg.risk_engine && (
+                            <RiskBreakdownCard breakdown={msg.risk_engine} compact />
+                          )}
                         </div>
                       );
                     })
@@ -1214,7 +1235,13 @@ export default function ChannelDetailModal({
               {activeTab === "score" && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
                   <div className="lg:col-span-2">
-                    <ScoreBreakdownPanel score={channelScore} loading={scoreLoading} />
+                    <ScoreBreakdownPanel
+                      score={channelScore}
+                      loading={scoreLoading}
+                      topRiskEngine={
+                        details.sample_messages.find((m) => m.risk_engine)?.risk_engine ?? null
+                      }
+                    />
                   </div>
 
                   <div className="space-y-4">

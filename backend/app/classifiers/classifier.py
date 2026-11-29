@@ -24,12 +24,17 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import emoji as emoji_lib
 import joblib
 
 from app.classifiers.lexicon_loader import LexiconStore, get_lexicon_store
+from app.classifiers.risk_engine import (
+    collapse_split_acronyms,
+    detect_fancy_unicode_fold,
+    evaluate_30pt_risk,
+)
 from app.core.config import settings
 from app.extractors.identifier_extractor import extract as extract_identifiers
 from app.extractors.normaliser import normalise
@@ -246,8 +251,9 @@ PETTY_CATEGORIES: Set[str] = {
 
 
 def normalise_text(text: str) -> str:
-    """Shared normaliser + leet/acronym de-obfuscation (classifier view)."""
-    return _de_leet(normalise(text))
+    """Shared normaliser + fancy Unicode fold + leet/acronym de-obfuscation (classifier view)."""
+    folded = detect_fancy_unicode_fold(text)
+    return collapse_split_acronyms(_de_leet(normalise(folded)))
 
 
 def extract_emojis(text: str) -> List[str]:
@@ -477,6 +483,8 @@ def _risk_to_priority_tier(risk_level: str, threat_severity: str) -> str:
 class ClassificationResult:
     __slots__ = (
         "score",
+        "risk_points",
+        "risk_tier",
         "risk_level",
         "severity_tier",
         "threat_severity",
@@ -491,6 +499,7 @@ class ClassificationResult:
         "negative_context_penalty",
         "scoring_version",
         "reason_codes",
+        "risk_engine",
         "evidence",
     )
 
@@ -512,8 +521,13 @@ class ClassificationResult:
         scoring_version: str = settings.SCORING_VERSION,
         reason_codes: Optional[List[str]] = None,
         ml_limitation: Optional[str] = None,
+        risk_points: Optional[float] = None,
+        risk_tier: Optional[str] = None,
+        risk_engine: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.score = score
+        self.risk_points = round(risk_points if risk_points is not None else score * 30.0, 2)
+        self.risk_tier = risk_tier or ("HIGH" if risk_level == "HIGH" else risk_level)
         self.risk_level = risk_level
         self.threat_severity = threat_severity
         self.severity_tier = _risk_to_priority_tier(risk_level, threat_severity)
@@ -528,6 +542,7 @@ class ClassificationResult:
         self.negative_context_penalty = round(negative_context_penalty, 4)
         self.scoring_version = scoring_version
         self.reason_codes = reason_codes or []
+        self.risk_engine = risk_engine
         self.evidence = {
             "matched_terms": matched_terms,
             "severity_tier": self.severity_tier,
@@ -538,6 +553,12 @@ class ClassificationResult:
             "contact_signal": self.contact_signal,
             "negative_context_penalty": self.negative_context_penalty,
             "final_score": round(score, 4),
+            "risk_points": self.risk_points,
+            "risk_max_points": 30.0,
+            "risk_percentage": round((self.risk_points / 30.0) * 100.0, 1),
+            "risk_tier": self.risk_tier,
+            "risk_engine": risk_engine,
+            "should_store": bool(risk_engine.get("should_store", False)) if risk_engine else False,
             "scoring_version": scoring_version,
             "reason_codes": self.reason_codes,
             "ml_score": ml_score_val,
@@ -550,7 +571,12 @@ class ClassificationResult:
         return self.risk_level in ("HIGH", "MEDIUM")
 
 
-def classify(text: str, *, profile: str = "illegal_trade") -> ClassificationResult:
+def classify(
+    text: str,
+    *,
+    profile: str = "illegal_trade",
+    context: Optional[Dict[str, Any]] = None,
+) -> ClassificationResult:
     if not text or not text.strip():
         return ClassificationResult(0.0, "LOW", "LOW", False, [], [], None, normalised_text="")
 
@@ -565,56 +591,83 @@ def classify(text: str, *, profile: str = "illegal_trade") -> ClassificationResu
             reason_codes=["NO_CORE_CATEGORY_MATCH"],
         )
 
-    intent_conf, contact_sig, neg_pen, reason_codes = _assess_intent_and_context(text, norm_text)
-    if cat_conf >= _ANCHOR_WEIGHT:
-        reason_codes.insert(0, "CATEGORY_ANCHOR")
-    else:
-        reason_codes.insert(0, "CATEGORY_KEYWORD")
-
-    raw_score = (
-        settings.SCORE_CATEGORY_WEIGHT * cat_conf
-        + settings.SCORE_INTENT_WEIGHT * intent_conf
-        + settings.SCORE_CONTACT_WEIGHT * contact_sig
-        - neg_pen
+    idents = extract_identifiers(text)
+    risk_30 = evaluate_30pt_risk(
+        text,
+        norm_text,
+        identifiers=idents,
+        categories=categories,
+        critical_categories=CRITICAL_CATEGORIES,
+        context=context,
     )
-    raw_score = max(0.0, min(1.0, raw_score))
+
+    subs = risk_30["subcategories"]
+    sub_a = subs["A"]["score"]
+    sub_b = subs["B"]["score"]
+    sub_c = subs["C"]["score"]
+    sub_d = subs["D"]["score"]
+    sub_e = subs["E"]["score"]
+
+    intent_conf = min(1.0, sub_a / 8.0)
+    contact_sig = min(1.0, sub_c / 6.0)
+    neg_pen = min(1.0, float(risk_30["negative_deduction"]) / 4.0)
+
+    reason_codes: List[str] = [
+        "CATEGORY_ANCHOR" if cat_conf >= _ANCHOR_WEIGHT else "CATEGORY_KEYWORD"
+    ]
+    if sub_a > 0:
+        reason_codes.append("SALE_OR_RENT_INTENT")
+    if sub_b > 0:
+        reason_codes.append("OBFUSCATION_DETECTED")
+    if sub_c > 0:
+        reason_codes.append("CONTACT_IDENTIFIER_PRESENT")
+        if any(c["key"] == "bio_split_reply_trap" and c["matched"] for c in subs["C"]["checks"]):
+            reason_codes.append("BIO_OR_REPLY_REDIRECT")
+    if sub_d > 0:
+        reason_codes.append("SYNDICATE_NETWORK_LINK")
+    if any(c["key"] == "ocr_menu_density" and c["matched"] for c in subs["E"]["checks"]):
+        reason_codes.append("OCR_CORROBORATION")
+    if risk_30["negative_hits"] > 0:
+        reason_codes.append("NEGATIVE_CONTEXT_PENALTY")
+
+    raw_score = risk_30["normalized_score"]
+    points = risk_30["total_points"]
+    tier = risk_30["tier"]
+    level = risk_30["risk_level"]
 
     ml_s: Optional[float] = None
     ml_limitation: Optional[str] = (
-        "ML scoring disabled by default (unvalidated synthetic bootstrap model); using lexicon + intent + context."
+        "ML scoring disabled by default; using 30-point 5-module risk engine."
     )
     if settings.USE_ML_SCORING:
         ml_s = ml_score(text)
         if ml_s is not None:
-            # Symmetric weighted blend: ML can both raise AND lower raw_score
-            final = max(0.0, min(1.0, settings.SCORE_LEXICON_WEIGHT * raw_score + settings.SCORE_ML_WEIGHT * ml_s))
+            final = max(
+                0.0,
+                min(1.0, settings.SCORE_LEXICON_WEIGHT * raw_score + settings.SCORE_ML_WEIGHT * ml_s),
+            )
+            points = round(final * 30.0, 2)
             ml_limitation = None
         else:
             final = raw_score
     else:
         final = raw_score
 
-    keyword_only = (intent_conf == 0.0 and contact_sig == 0.0)
+    keyword_only = (intent_conf == 0.0 and contact_sig == 0.0 and sub_b == 0.0 and sub_d == 0.0 and sub_e == 0.0)
     if keyword_only:
         final = min(final, settings.SCORE_KEYWORD_ONLY_CAP)
+        points = min(points, round(settings.SCORE_KEYWORD_ONLY_CAP * 30.0, 2))
+        level = "LOW"
+        tier = "LOW"
         reason_codes.append("KEYWORD_ONLY_CAPPED_BELOW_HIGH")
 
-    if keyword_only:
-        level = "MEDIUM" if final >= settings.MEDIUM_RISK_THRESHOLD else "LOW"
-    elif severity == "CRITICAL" and final >= settings.MEDIUM_RISK_THRESHOLD and neg_pen == 0.0:
-        level = "HIGH"
-    elif final >= settings.HIGH_RISK_THRESHOLD:
-        level = "HIGH"
-    elif final >= settings.MEDIUM_RISK_THRESHOLD:
-        level = "MEDIUM"
-    else:
-        level = "LOW"
+    effective_severity = "CRITICAL" if tier == "CRITICAL" else severity
+    is_serious = tier in ("CRITICAL", "HIGH") or effective_severity in ("CRITICAL", "HIGH")
 
-    is_serious = severity in ("CRITICAL", "HIGH")
     return ClassificationResult(
         final,
         level,
-        severity,
+        effective_severity,
         is_serious,
         categories,
         matched_terms,
@@ -627,4 +680,7 @@ def classify(text: str, *, profile: str = "illegal_trade") -> ClassificationResu
         scoring_version=settings.SCORING_VERSION,
         reason_codes=reason_codes,
         ml_limitation=ml_limitation,
+        risk_points=points,
+        risk_tier=tier,
+        risk_engine=risk_30,
     )

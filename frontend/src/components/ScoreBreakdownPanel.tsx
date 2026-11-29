@@ -1,4 +1,6 @@
+import type { RiskEngineBreakdown } from "../api/client";
 import { formatDateTime } from "../utils/formatters";
+import RiskBreakdownCard from "./RiskBreakdownCard";
 
 export interface ScoreBreakdownData {
   composite_score: number;
@@ -15,6 +17,7 @@ export interface ScoreBreakdownData {
 interface ScoreBreakdownPanelProps {
   score: ScoreBreakdownData | null;
   loading?: boolean;
+  topRiskEngine?: RiskEngineBreakdown | null;
 }
 
 function compositeColor(pct: number): string {
@@ -48,7 +51,11 @@ interface BreakdownRow {
   barPct?: number;
 }
 
-export default function ScoreBreakdownPanel({ score, loading }: ScoreBreakdownPanelProps) {
+export default function ScoreBreakdownPanel({
+  score,
+  loading,
+  topRiskEngine,
+}: ScoreBreakdownPanelProps) {
   if (loading) {
     return (
       <div className="tm-card p-5 animate-pulse">
@@ -125,11 +132,20 @@ export default function ScoreBreakdownPanel({ score, loading }: ScoreBreakdownPa
           <p className={`text-3xl font-bold font-mono tabular-nums ${compositeColor(pct)}`}>
             {pct.toFixed(1)}%
           </p>
+          <p className="text-[11px] font-mono text-slate-600 mt-0.5">
+            Peak intercept: {(score.max_message_score * 30).toFixed(2)} / 30.00 pts
+          </p>
         </div>
         <span className={`text-xs font-semibold px-3 py-1 rounded-full ${compositeBadgeStyle(pct)}`}>
           {compositeLabel(pct)}
         </span>
       </div>
+
+      {topRiskEngine && (
+        <div className="mb-5">
+          <RiskBreakdownCard breakdown={topRiskEngine} compact />
+        </div>
+      )}
 
       <div className="divide-y divide-slate-100">
         {rows.map(({ label, hint, value, barPct }) => (

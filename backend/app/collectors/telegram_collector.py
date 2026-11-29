@@ -187,7 +187,32 @@ class TelegramCollector:
         if not combined.strip():
             return
 
-        result = classify(combined)
+        # Load network scoring context once before classifying message
+        async with get_session() as _ctx_db:
+            from app.classifiers.risk_engine import load_network_context_index, resolve_message_network_signals
+            _net_idx = await load_network_context_index(_ctx_db)
+        _fwd = getattr(tg_msg, "fwd_from", None)
+        _fwd_name = getattr(_fwd, "from_name", None) if _fwd else None
+        _fwd_chid = getattr(_fwd, "channel_id", None) if _fwd else None
+        _extracted = extract(combined)
+        _net_sigs = resolve_message_network_signals(
+            _net_idx,
+            channel_username=channel_row.username,
+            channel_id=channel_row.id,
+            text=text,
+            extracted_idents=_extracted,
+            fwd_from_name=_fwd_name,
+            fwd_channel_id=_fwd_chid,
+        )
+        result = classify(
+            combined,
+            context={
+                "caption_text": text,
+                "ocr_text": ocr_text,
+                "bio_has_contact": (not _extracted and bool(extract(getattr(channel_row, "description", None) or ""))),
+                **_net_sigs,
+            },
+        )
         orig_text_hash = compute_original_text_hash(text)
 
         ev_hash = compute_evidence_hash(

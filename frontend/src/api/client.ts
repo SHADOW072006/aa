@@ -75,6 +75,40 @@ export interface MessageSnapshot {
   identifiers: Identifier[];
 }
 
+export interface RiskEngineCheck {
+  key: string;
+  label: string;
+  points: number;
+  max_points: number;
+  matched: boolean;
+  detail?: string;
+}
+
+export interface RiskEngineSubCategory {
+  code: string;
+  label: string;
+  score: number;
+  max: number;
+  share_pct: number;
+  raw_positive?: number;
+  negative_deduction?: number;
+  checks: RiskEngineCheck[];
+}
+
+export interface RiskEngineBreakdown {
+  engine: string;
+  total_points: number;
+  max_points: number;
+  percentage: number;
+  normalized_score: number;
+  tier: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+  risk_level: "HIGH" | "MEDIUM" | "LOW";
+  active_subcategories: number;
+  should_store: boolean;
+  negative_deduction: number;
+  subcategories: Record<"A" | "B" | "C" | "D" | "E", RiskEngineSubCategory>;
+}
+
 export interface Alert {
   id: number;
   risk_level: "HIGH" | "MEDIUM";
@@ -84,6 +118,11 @@ export interface Alert {
     matched_terms: Array<{ term: string; category: string; weight: number; lexicon: string }>;
     ml_score: number | null;
     final_score: number;
+    risk_points?: number;
+    risk_max_points?: number;
+    risk_percentage?: number;
+    risk_tier?: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+    risk_engine?: RiskEngineBreakdown | null;
     scoring_version?: string;
     category_confidence?: number;
     intent_confidence?: number;
@@ -226,6 +265,9 @@ export interface SampleMessage {
   date?: string | null;
   text: string;
   score: number;
+  risk_points?: number;
+  risk_tier?: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+  risk_engine?: RiskEngineBreakdown | null;
   categories: string[];
   risk_level: string;
   matched_terms?: string[];

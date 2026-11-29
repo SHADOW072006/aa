@@ -32,6 +32,7 @@ import {
   stripChannelPrefix,
 } from "../utils/formatters";
 import HighlightedText from "./HighlightedText";
+import RiskBreakdownCard from "./RiskBreakdownCard";
 import DispositionControls, {
   DISPOSITION_BADGE,
   formatDispositionLabel,
@@ -175,8 +176,14 @@ export default function AlertCard({
           </span>
 
           <span className="font-mono text-xs font-semibold text-navy-900 bg-navy-50 border border-navy-200 px-2 py-0.5 rounded-md tabular-nums">
-            {pctScore}%
+            {pctScore}% ·{" "}
+            {(alert.evidence?.risk_points ?? alert.score * 30).toFixed(1)}/30 pts
           </span>
+          {alert.evidence?.risk_tier === "CRITICAL" && (
+            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
+              CRITICAL
+            </span>
+          )}
 
           {onInspectChannel ? (
             <button
@@ -485,6 +492,11 @@ export default function AlertCard({
                   ))}
                 </div>
               </div>
+            )}
+
+            {/* 30-Point Risk Breakdown Matrix (when scored by risk_30pt_v1) */}
+            {alert.evidence?.risk_engine && (
+              <RiskBreakdownCard breakdown={alert.evidence.risk_engine} compact />
             )}
 
             {/* Scoring Telemetry & Hashes */}

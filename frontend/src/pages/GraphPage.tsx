@@ -18,6 +18,8 @@ import {
   Table2,
   Users,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import {
   api,
@@ -35,6 +37,7 @@ import {
   formatIdentType,
   stripChannelPrefix,
 } from "../utils/formatters";
+import { bindSafeCyViewport, fitCySafely, zoomCyCentered } from "../utils/cyViewport";
 
 interface ClusterSummary {
   size: number;
@@ -753,7 +756,23 @@ export default function GraphPage() {
 
                 <button
                   type="button"
-                  onClick={() => cyRef?.fit(undefined, 32)}
+                  onClick={() => zoomCyCentered(cyRef, 1.25)}
+                  className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+                  title="Zoom in"
+                >
+                  <ZoomIn size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => zoomCyCentered(cyRef, 0.8)}
+                  className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
+                  title="Zoom out"
+                >
+                  <ZoomOut size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fitCySafely(cyRef, 36)}
                   className="tm-btn-sm bg-white hover:bg-slate-50 border-slate-300 text-slate-700"
                   title="Center and fit network to screen"
                 >
@@ -868,6 +887,7 @@ export default function GraphPage() {
               key={`${filterMode}-${layoutName}-${egoNode ?? "full"}-${filteredElements.length}`}
               elements={filteredElements as any}
               stylesheet={CY_STYLESHEET as any}
+              wheelSensitivity={0.18}
               className="cy-container border border-slate-200 rounded-lg bg-slate-50/40"
               layout={{
                 name: layoutName,
@@ -876,13 +896,11 @@ export default function GraphPage() {
               }}
               cy={(cy) => {
                 setCyRef(cy);
-                cy.removeAllListeners();
+                cy.off("tap pan layoutstop");
                 cy.on("tap", "node", (evt) => {
                   selectNodeById(String(evt.target.data("id")));
                 });
-                cy.one("layoutstop", () => {
-                  cy.fit(undefined, 36);
-                });
+                bindSafeCyViewport(cy, 36);
               }}
             />
           ) : (

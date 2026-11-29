@@ -33,6 +33,7 @@ import type { ChannelScanResult, ScanJob } from "../api/client";
 import ChannelDetailModal from "../components/ChannelDetailModal";
 import HighlightedText from "../components/HighlightedText";
 import PageHeader from "../components/PageHeader";
+import RiskBreakdownCard from "../components/RiskBreakdownCard";
 import ScanEvidencePanel from "../components/ScanEvidencePanel";
 import {
   formatCategory,
@@ -533,10 +534,23 @@ function ResultRow({
                   key={i}
                   className="bg-white border border-slate-200 rounded-lg p-3 text-xs space-y-1.5"
                 >
-                  <div className="flex items-center justify-between text-slate-500">
-                    <span className="font-mono font-semibold text-red-700">
-                      {Math.round(msg.score * 100)}% risk
-                    </span>
+                  <div className="flex items-center justify-between text-slate-500 flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-semibold text-red-700">
+                        {msg.risk_points != null
+                          ? `${msg.risk_points.toFixed(1)} / 30 pts (${Math.round(msg.score * 100)}%)`
+                          : `${Math.round(msg.score * 100)}% risk`}
+                      </span>
+                      {msg.risk_tier && (
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                            TIER_STYLE[msg.risk_tier] ?? "bg-slate-100 text-slate-700 border-slate-200"
+                          }`}
+                        >
+                          {msg.risk_tier}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-3">
                       {msg.views != null && (
                         <span className="inline-flex items-center gap-1">
@@ -549,6 +563,11 @@ function ResultRow({
                   <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
                     <HighlightedText text={msg.text} terms={msg.matched_terms ?? []} />
                   </p>
+                  {msg.risk_engine && (
+                    <div className="pt-1">
+                      <RiskBreakdownCard breakdown={msg.risk_engine} compact />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

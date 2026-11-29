@@ -402,7 +402,7 @@ def validate_rows(
                 label_counts[f["label"]] = label_counts.get(f["label"], 0) + 1
 
             combined = f["text"] or ""
-            result = classify(combined)
+            result = classify(combined, context={"caption_text": f["text"] or ""})
             if result.is_flagged:
                 cls = report["classification"]
                 cls["flagged"] += 1
@@ -672,7 +672,13 @@ async def process_rows(
                         )
                     ).scalar_one_or_none()
 
-                result = classify(combined)
+                result = classify(
+                    combined,
+                    context={
+                        "caption_text": text,
+                        "ocr_text": ocr_text,
+                    },
+                )
 
                 if existing is not None:
                     duplicates += 1
