@@ -97,3 +97,74 @@ export function fitCySafely(cy: Core | null, padding = 32): void {
   cy.minZoom(Math.min(0.45, Math.max(0.22, fitZoom * 0.75)));
   cy.maxZoom(Math.max(2.6, Math.min(3.5, fitZoom * 4.5)));
 }
+
+/** Cytoscape selector styles to keep a clicked node + its connections sharp while blurring/dimming unrelated elements. */
+export const CY_FOCUS_STYLES = [
+  {
+    selector: "node.tm-dimmed",
+    style: {
+      opacity: 0.14,
+      "text-opacity": 0,
+      "z-index": 1,
+    },
+  },
+  {
+    selector: "edge.tm-dimmed",
+    style: {
+      opacity: 0.06,
+      "z-index": 1,
+    },
+  },
+  {
+    selector: "node.tm-focus-neighbor",
+    style: {
+      opacity: 1,
+      "text-opacity": 1,
+      "border-width": 2.5,
+      "border-color": "#1e293b",
+      "z-index": 20,
+    },
+  },
+  {
+    selector: "edge.tm-focus-neighbor",
+    style: {
+      opacity: 1,
+      width: 2.75,
+      "z-index": 20,
+    },
+  },
+  {
+    selector: "node.tm-focus-node",
+    style: {
+      opacity: 1,
+      "text-opacity": 1,
+      "border-width": 3.5,
+      "border-color": "#0f172a",
+      "underlay-color": "#2563eb",
+      "underlay-padding": 6,
+      "underlay-opacity": 0.22,
+      "z-index": 30,
+    },
+  },
+];
+
+/** Highlight one node and its directly connected neighborhood; dim everything else cleanly. */
+export function applyNodeFocusDimming(cy: Core | null, focusedNodeId: string | null): void {
+  if (!cy) return;
+  cy.batch(() => {
+    const all = cy.elements();
+    if (!focusedNodeId) {
+      all.removeClass("tm-dimmed tm-focus-node tm-focus-neighbor");
+      return;
+    }
+    const target = cy.getElementById(focusedNodeId);
+    if (!target || target.empty()) {
+      all.removeClass("tm-dimmed tm-focus-node tm-focus-neighbor");
+      return;
+    }
+    const hood = target.closedNeighborhood();
+    all.difference(hood).removeClass("tm-focus-node tm-focus-neighbor").addClass("tm-dimmed");
+    hood.removeClass("tm-dimmed").addClass("tm-focus-neighbor");
+    target.removeClass("tm-focus-neighbor").addClass("tm-focus-node");
+  });
+}

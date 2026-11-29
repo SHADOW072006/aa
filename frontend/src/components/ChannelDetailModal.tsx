@@ -55,7 +55,13 @@ import {
   formatRelativeTime,
   stripChannelPrefix,
 } from "../utils/formatters";
-import { bindSafeCyViewport, fitCySafely, zoomCyCentered } from "../utils/cyViewport";
+import {
+  CY_FOCUS_STYLES,
+  applyNodeFocusDimming,
+  bindSafeCyViewport,
+  fitCySafely,
+  zoomCyCentered,
+} from "../utils/cyViewport";
 import HighlightedText from "./HighlightedText";
 import RiskBreakdownCard from "./RiskBreakdownCard";
 import ScoreBreakdownPanel, { type ScoreBreakdownData } from "./ScoreBreakdownPanel";
@@ -147,6 +153,7 @@ const CY_MODAL_STYLESHEET = [
       "border-color": "#0f172a",
     },
   },
+  ...CY_FOCUS_STYLES,
 ];
 
 function uniqueClean(values: Array<string | null | undefined>, exclude?: string): string[] {
@@ -190,7 +197,13 @@ export default function ChannelDetailModal({
 
   useEffect(() => {
     setTarget(usernameOrId);
+    setSelectedGraphNode(null);
   }, [usernameOrId]);
+
+  useEffect(() => {
+    const focusedId = selectedGraphNode?.id ? String(selectedGraphNode.id) : null;
+    applyNodeFocusDimming(cyRef, focusedId);
+  }, [cyRef, selectedGraphNode, network]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -920,7 +933,15 @@ export default function ChannelDetailModal({
                           setCyRef(cy);
                           cy.off("tap pan layoutstop");
                           cy.on("tap", "node", (evt) => {
-                            setSelectedGraphNode(evt.target.data());
+                            const data = evt.target.data() as Record<string, unknown>;
+                            setSelectedGraphNode((prev) =>
+                              prev?.id === data.id ? null : data
+                            );
+                          });
+                          cy.on("tap", (evt) => {
+                            if (evt.target === cy) {
+                              setSelectedGraphNode(null);
+                            }
                           });
                           bindSafeCyViewport(cy, 30);
                         }}
@@ -933,9 +954,9 @@ export default function ChannelDetailModal({
                   </div>
 
                   {selectedGraphNode && (
-                    <div className="bg-white border border-navy-200 p-3 rounded-xl flex items-center justify-between text-xs shadow-sm">
+                    <div className="bg-white border border-navy-200 p-3 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs shadow-sm">
                       <div>
-                        <span className="text-slate-500 font-medium">Selected Node: </span>
+                        <span className="text-slate-500 font-medium">Focused Node: </span>
                         <span className="font-mono font-bold text-slate-900 ml-1">
                           {String(selectedGraphNode.label ?? "")}
                         </span>
@@ -943,17 +964,26 @@ export default function ChannelDetailModal({
                           ({formatEnumLabel(String(selectedGraphNode.type ?? "entity"))})
                         </span>
                       </div>
-                      {selectedGraphNode.type === "channel" && !selectedGraphNode.is_root && (
+                      <div className="flex items-center gap-3">
+                        {selectedGraphNode.type === "channel" && !selectedGraphNode.is_root && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTarget(stripChannelPrefix(String(selectedGraphNode.label ?? "")))
+                            }
+                            className="font-medium text-navy-700 hover:underline"
+                          >
+                            Inspect Channel &rarr;
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() =>
-                            setTarget(stripChannelPrefix(String(selectedGraphNode.label ?? "")))
-                          }
-                          className="font-medium text-navy-700 hover:underline"
+                          onClick={() => setSelectedGraphNode(null)}
+                          className="text-slate-500 hover:text-slate-800 font-medium"
                         >
-                          Inspect Channel &rarr;
+                          Show All
                         </button>
-                      )}
+                      </div>
                     </div>
                   )}
 

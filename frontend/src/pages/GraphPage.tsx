@@ -37,7 +37,13 @@ import {
   formatIdentType,
   stripChannelPrefix,
 } from "../utils/formatters";
-import { bindSafeCyViewport, fitCySafely, zoomCyCentered } from "../utils/cyViewport";
+import {
+  CY_FOCUS_STYLES,
+  applyNodeFocusDimming,
+  bindSafeCyViewport,
+  fitCySafely,
+  zoomCyCentered,
+} from "../utils/cyViewport";
 
 interface ClusterSummary {
   size: number;
@@ -229,6 +235,7 @@ const CY_STYLESHEET = [
       width: 2,
     },
   },
+  ...CY_FOCUS_STYLES,
 ];
 
 export default function GraphPage() {
@@ -288,6 +295,10 @@ export default function GraphPage() {
     ro.observe(container);
     return () => ro.disconnect();
   }, [cyRef]);
+
+  useEffect(() => {
+    applyNodeFocusDimming(cyRef, selectedInfo?.id ?? null);
+  }, [cyRef, selectedInfo?.id, filterMode, layoutName, searchTerm, egoNode, graphData]);
 
   const parsedGraph = useMemo(() => {
     const nodeMap = new Map<string, ParsedNode>();
@@ -828,6 +839,32 @@ export default function GraphPage() {
         </div>
       </div>
 
+      {/* Focused Node Highlight Indicator */}
+      {selectedInfo && viewMode === "map" && (
+        <div className="tm-card bg-navy-50/80 border-navy-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-navy-950">
+            <Network size={14} className="text-navy-700 shrink-0" />
+            <span>
+              <strong>Highlighting Connections:</strong>{" "}
+              <code className="font-mono font-bold bg-white px-1.5 py-0.5 rounded border border-navy-200">
+                {selectedInfo.label}
+              </code>{" "}
+              &amp; {selectedInfo.neighbors.length} connected{" "}
+              {selectedInfo.neighbors.length === 1 ? "entity" : "entities"} (unrelated nodes
+              dimmed).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSelectedInfo(null)}
+            className="tm-btn-sm bg-white hover:bg-navy-100 border-navy-300 text-navy-900 font-semibold"
+          >
+            <X size={12} />
+            Clear Focus
+          </button>
+        </div>
+      )}
+
       {/* Focused Subgraph Indicator */}
       {egoNode && (
         <div className="tm-card bg-amber-50/70 border-amber-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -898,7 +935,17 @@ export default function GraphPage() {
                 setCyRef(cy);
                 cy.off("tap pan layoutstop");
                 cy.on("tap", "node", (evt) => {
-                  selectNodeById(String(evt.target.data("id")));
+                  const tappedId = String(evt.target.data("id"));
+                  if (selectedInfo?.id === tappedId) {
+                    setSelectedInfo(null);
+                  } else {
+                    selectNodeById(tappedId);
+                  }
+                });
+                cy.on("tap", (evt) => {
+                  if (evt.target === cy) {
+                    setSelectedInfo(null);
+                  }
                 });
                 bindSafeCyViewport(cy, 36);
               }}
