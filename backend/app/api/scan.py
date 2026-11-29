@@ -188,6 +188,37 @@ async def get_job_results(
     return [_serialise_result(r) for r in rows]
 
 
+async def _attach_evidence_images(db: AsyncSession, results: List[dict]) -> None:
+    """
+    Give every OCR-bearing sample intercept the path of its original image so
+    investigation PDFs can embed the real poster. New scans carry the path on
+    the sample itself (flagged-post evidence retention); older scans resolve
+    it from the evidence store by (channel, message id).
+    """
+    wanted = {
+        (r["channel_username"], m["id"])
+        for r in results
+        for m in r.get("sample_messages") or []
+        if m.get("ocr_text") and m.get("id") is not None and not m.get("media_path")
+    }
+    if not wanted:
+        return
+    from app.db.models import EvidenceMessage
+
+    rows = (
+        await db.execute(
+            select(EvidenceMessage.channel_username, EvidenceMessage.telegram_message_id, EvidenceMessage.media_path)
+            .where(EvidenceMessage.media_path.isnot(None))
+        )
+    ).all()
+    paths = {(u, mid): p for u, mid, p in rows}
+    for r in results:
+        for m in r.get("sample_messages") or []:
+            p = paths.get((r["channel_username"], m.get("id")))
+            if p:
+                m["media_path"] = p
+
+
 @router.get("/jobs/{job_id}/export/pdf")
 async def export_job_pdf(
     job_id: int,
@@ -206,6 +237,7 @@ async def export_job_pdf(
         .order_by(ChannelScanResult.avg_score.desc())
     )
     results = [_serialise_result(r) for r in res.scalars().all()]
+    await _attach_evidence_images(db, results)
 
     pdf_bytes = generate_scan_job_pdf(_serialise_job(job), results)
     await write_audit_log(db, actor=actor, action="pdf_export", target_type="scan_job", target_id=job_id)
@@ -236,6 +268,7 @@ async def export_result_pdf(
         raise HTTPException(404, "Result not found")
 
     res_dict = _serialise_result(row)
+    await _attach_evidence_images(db, [res_dict])
     pdf_bytes = generate_channel_dossier_pdf(res_dict)
     await write_audit_log(db, actor=actor, action="pdf_export", target_type="scan_result", target_id=result_id)
     await db.commit()

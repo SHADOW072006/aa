@@ -113,3 +113,30 @@ def test_dossier_pdf_still_renders_when_media_file_is_gone(tmp_path):
     missing = str(tmp_path / "deleted.jpg")  # never created
     pdf_bytes = _dossier_pdf_with_media(missing)
     assert pdf_bytes.startswith(b"%PDF") and len(pdf_bytes) > 1000
+
+
+def test_scan_job_pdf_embeds_image_for_ocr_intercept(tmp_path):
+    from app.reports.pdf_generator import generate_scan_job_pdf
+
+    img_path = tmp_path / "poster.jpg"
+    img_path.write_bytes(_jpeg_bytes())
+
+    def _job(sample):
+        return generate_scan_job_pdf(
+            {"id": 7, "status": "done", "seed_terms": ["seed"], "total_flagged": 1},
+            [{
+                "channel_username": "job_pdf_chan", "channel_title": "Job PDF Channel",
+                "risk_level": "HIGH", "avg_score": 0.9, "messages_scanned": 10,
+                "flagged_count": 1, "top_categories": ["fake_docs"], "top_identifiers": [],
+                "sample_messages": [sample],
+            }],
+        )
+
+    with_img = _job({"id": 1, "text": "caption", "score": 0.9, "matched_terms": ["fake documents"],
+                     "ocr_text": "OCR TEXT FROM POSTER", "media_path": str(img_path)})
+    ocr_only = _job({"id": 1, "text": "caption", "score": 0.9, "matched_terms": ["fake documents"],
+                     "ocr_text": "OCR TEXT FROM POSTER", "media_path": None})
+
+    assert b"DCTDecode" in with_img           # real poster embedded
+    assert b"DCTDecode" not in ocr_only        # OCR text alone never invents an image
+    assert ocr_only.startswith(b"%PDF")

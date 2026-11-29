@@ -433,7 +433,18 @@ def generate_scan_job_pdf(job: Dict[str, Any], results: List[Dict[str, Any]]) ->
                     sc = m.get("score", 0)
                     terms = ", ".join(m.get("matched_terms", []))
                     msg_line = f"• [Score: {sc*100:.0f}%] \"{txt}\" (Terms: {terms})"
-                    box_content.append(Paragraph(msg_line, styles["MsgTranscript"]))
+                    box_content.append(Paragraph(_fs(msg_line), styles["MsgTranscript"]))
+                    ocr_txt = (m.get("ocr_text") or "").strip()
+                    if ocr_txt:
+                        box_content.append(Paragraph(
+                            f"<font color='#b45309'>Text recovered from image (OCR):</font> \"{_fs(ocr_txt[:400])}\"",
+                            styles["MsgTranscript"],
+                        ))
+                    ev_img = _evidence_image_flowable(m.get("media_path"), max_w=260.0, max_h=180.0)
+                    if ev_img is not None:
+                        box_content.append(Spacer(1, 3))
+                        box_content.append(ev_img)
+                        box_content.append(Paragraph("<b>Original media (evidence copy)</b>", styles["MetaLabel"]))
                     box_content.append(Spacer(1, 2))
 
             box_table = Table([[box_content]], colWidths=[515])
