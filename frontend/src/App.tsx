@@ -10,7 +10,6 @@ import {
   Radio,
   ScanSearch,
   Sprout,
-  GitMerge,
   Calendar,
   Menu,
   X,
@@ -27,7 +26,6 @@ import ChannelsPage from "./pages/ChannelsPage";
 import ImportPage from "./pages/ImportPage";
 import ScanPage from "./pages/ScanPage";
 import SeedPerformancePage from "./pages/SeedPerformancePage";
-import PivotQueuePage from "./pages/PivotQueuePage";
 
 interface NavItem {
   to: string;
@@ -52,7 +50,6 @@ const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
     items: [
       { to: "/scan", label: "Channel Scanner", hint: "Discover and deep-scan public channels", icon: ScanSearch },
       { to: "/seeds", label: "Search Seeds", hint: "Search keywords & performance", icon: Sprout },
-      { to: "/pivots", label: "Pivot Queue", hint: "Leads found from known channels", icon: GitMerge },
       { to: "/import", label: "Data Import", hint: "Validate & upload CSV / JSON datasets", icon: Upload },
     ],
   },
@@ -399,7 +396,6 @@ export default function App() {
             <Route path="/search" element={<SearchPage />} />
             <Route path="/channels" element={<ChannelsPage />} />
             <Route path="/seeds" element={<SeedPerformancePage />} />
-            <Route path="/pivots" element={<PivotQueuePage />} />
             <Route path="/import" element={<ImportPage />} />
           </Routes>
         </main>
